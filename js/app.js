@@ -77,7 +77,15 @@ const ui = {
   quizAnswered: false,
   quizSelected: null,
   quizFinished: false,
-  quizSpeakEval: null
+  quizSpeakEval: null,
+  // Poetry Recitation Studio state
+  poemIdx: 0,
+  poemPoetFilter: 'all',
+  selectedCoupletIdx: 0,
+  poemLiveTranslation: true,
+  poemShowPhonetics: false,
+  poemShowNotes: true,
+  poemEval: null
 };
 
 // ---------- Helpers ----------
@@ -296,6 +304,12 @@ function launchStep(step) {
     ui.srsVoiceFeedback = null;
   } else if (step.type === 'quiz') {
     startNewQuiz(step.count || 5);
+  } else if (step.type === 'poetry') {
+    ui.poemIdx = step.poemIdx || 0;
+    ui.poemPoetFilter = step.poetFilter || 'all';
+    ui.selectedCoupletIdx = 0;
+    ui.liveTranscript = '';
+    ui.poemEval = null;
   }
 
   render();
@@ -363,6 +377,25 @@ function renderCurriculumPath(container) {
           <button id="btn-pop-quiz" class="btn btn-hero-ghost">Random Quiz</button>
         </div>
       </section>
+
+      ${
+        data.poems?.length
+          ? `
+        <section class="poetry-banner" aria-label="Classical Persian Poetry Studio">
+          <div style="min-width:0;flex:1">
+            <span class="unit-kicker">Poetry Recitation Studio · <span class="farsi-inline">شعرخوانی</span></span>
+            <h2 style="margin:0.15rem 0 0.2rem">Read Hafez, Rumi &amp; Ferdowsi Aloud</h2>
+            <p class="unit-sub" style="margin:0">Recite classical couplets with live English translations, phonetic help, native Persian audio, and word-by-word pronunciation feedback.</p>
+          </div>
+          <div class="row-wrap">
+            <button class="btn btn-primary btn-sm" data-open-poet="Hafez">Hafez · <span class="farsi-inline">حافظ</span></button>
+            <button class="btn btn-soft btn-sm" data-open-poet="Rumi">Rumi · <span class="farsi-inline">مولانا</span></button>
+            <button class="btn btn-soft btn-sm" data-open-poet="Ferdowsi">Ferdowsi · <span class="farsi-inline">فردوسی</span></button>
+          </div>
+        </section>
+      `
+          : ''
+      }
 
       <details class="surface" style="padding:1rem 1.25rem">
         <summary style="cursor:pointer;font-weight:700;font-size:0.92rem;display:flex;justify-content:space-between;align-items:center;list-style:none">
@@ -446,6 +479,21 @@ function renderCurriculumPath(container) {
       title: 'Pop Random Quiz',
       meta: '5 random questions · Bonus XP',
       count: 5
+    });
+  });
+
+  container.querySelectorAll('[data-open-poet]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const poet = btn.dataset.openPoet;
+      const firstIdx = Math.max(0, (data.poems || []).findIndex((p) => p.poet === poet));
+      launchStep({
+        id: null,
+        type: 'poetry',
+        title: `Poetry Studio · ${poet}`,
+        meta: 'Recite Aloud · Live Translation',
+        poemIdx: firstIdx,
+        poetFilter: poet
+      });
     });
   });
 
@@ -1760,6 +1808,426 @@ function renderQuiz(container) {
   });
 }
 
+// ---------- Classical Persian Poetry Recitation Studio ----------
+
+function renderTokenizedPoemLine(lineText, wordOffset, evalResults, poem) {
+  const tokens = lineText.split(/(\s+)/);
+  let wIdx = wordOffset;
+  const html = tokens
+    .map((tok) => {
+      if (/^\s+$/.test(tok)) return tok;
+      const cleanKey = tok.replace(/[.,!?;:«»"“”'’()¿¡—–\-،؛؟…]/g, '');
+      const hasGloss = Boolean(poem.glosses[cleanKey]);
+      let statusClass = '';
+      if (evalResults && evalResults[wIdx]) {
+        const st = evalResults[wIdx].status;
+        statusClass = st === 'matched' ? 'is-matched' : st === 'close' ? 'is-close' : 'is-missed';
+      }
+      wIdx += 1;
+      return `<span class="gloss-token ${hasGloss ? 'has-note' : ''} ${statusClass}" data-poem-word="${escapeHtml(cleanKey)}">${escapeHtml(tok)}</span>`;
+    })
+    .join('');
+  return { html, nextOffset: wIdx };
+}
+
+function renderPoetryStudio(container) {
+  const data = activeData();
+  const lang = data.id;
+  const allPoems = data.poems || [];
+  if (!allPoems.length) {
+    container.innerHTML = `<div class="surface"><p>No poetry collection configured for ${escapeHtml(data.name)} yet.</p></div>`;
+    return;
+  }
+
+  const poets = ['all', 'Hafez', 'Rumi', 'Ferdowsi'];
+  const poetLabels = {
+    all: `All Poets (${allPoems.length})`,
+    Hafez: 'Hafez · حافظ',
+    Rumi: 'Rumi · مولانا',
+    Ferdowsi: 'Ferdowsi · فردوسی'
+  };
+
+  const filtered =
+    ui.poemPoetFilter === 'all'
+      ? allPoems.map((p, idx) => ({ p, idx }))
+      : allPoems.map((p, idx) => ({ p, idx })).filter((x) => x.p.poet === ui.poemPoetFilter);
+
+  if (!filtered.some((x) => x.idx === ui.poemIdx)) {
+    ui.poemIdx = filtered[0]?.idx ?? 0;
+  }
+  const poem = allPoems[ui.poemIdx];
+  if (ui.selectedCoupletIdx >= poem.couplets.length) ui.selectedCoupletIdx = 0;
+  const activeCouplet = poem.couplets[ui.selectedCoupletIdx];
+  const activeCoupletText = `${activeCouplet.line1} ${activeCouplet.line2}`;
+  const activeCoupletAudioKey = `${activeCouplet.line1}، ${activeCouplet.line2}`;
+  const coupletWords = activeCoupletText.trim().split(/\s+/).filter(Boolean).length;
+  const sttSupported = isSpeechRecognitionSupported();
+
+  container.innerHTML = `
+    <div class="stack-lg">
+      <div class="row-wrap" role="tablist" aria-label="Filter by poet">
+        ${poets
+          .map(
+            (pt) => `
+          <button class="toggle-chip ${ui.poemPoetFilter === pt ? 'is-on' : ''}" data-poet-filter="${pt}">
+            ${poetLabels[pt]}
+          </button>
+        `
+          )
+          .join('')}
+      </div>
+
+      <div class="passage-picker" role="tablist" aria-label="Select poem">
+        ${filtered
+          .map(
+            ({ p, idx }) => `
+          <button class="passage-tab ${idx === ui.poemIdx ? 'is-active' : ''}" data-poem-idx="${idx}">
+            <span class="passage-tab-title farsi-text">${escapeHtml(p.title)}</span>
+            <span class="passage-tab-meta">${escapeHtml(p.poet)} · ${p.couplets.length} couplets</span>
+          </button>
+        `
+          )
+          .join('')}
+      </div>
+
+      <div class="reader-layout">
+        <article class="surface">
+          <div class="reader-toolbar">
+            <div>
+              <span class="badge badge-accent">${escapeHtml(poem.poet)} · <span class="farsi-inline">${escapeHtml(poem.poetFarsi)}</span></span>
+              <h2 class="farsi-text" style="margin:0.35rem 0 0.15rem">${escapeHtml(poem.title)}</h2>
+              <div style="font-size:0.86rem;color:var(--ink-secondary)">${escapeHtml(poem.englishTitle)} · ${escapeHtml(poem.era)}</div>
+            </div>
+            <div class="row-wrap">
+              <button id="poem-toggle-live-trans" class="toggle-chip ${ui.poemLiveTranslation ? 'is-on' : ''}">
+                ${ui.poemLiveTranslation ? 'Live Translation: ON' : 'Reveal After Reciting'}
+              </button>
+              <button id="poem-toggle-phon" class="toggle-chip ${ui.poemShowPhonetics ? 'is-on' : ''}">
+                ${ui.poemShowPhonetics ? 'Hide Phonetics' : 'Show Phonetics'}
+              </button>
+              <button id="poem-toggle-notes" class="toggle-chip ${ui.poemShowNotes ? 'is-on' : ''}">Notes</button>
+              <button id="poem-cycle-speed" class="toggle-chip is-on">${ui.speechRate}x Audio</button>
+              <button id="poem-listen-full" class="btn btn-secondary btn-sm">Hear Full Poem</button>
+            </div>
+          </div>
+
+          <p style="margin:0 0 1rem;font-size:0.88rem;color:var(--ink-secondary)">${escapeHtml(poem.intro)}</p>
+
+          <div>
+            ${poem.couplets
+              .map((c, idx) => {
+                const isSelected = idx === ui.selectedCoupletIdx;
+                const evalRes = isSelected && ui.poemEval ? ui.poemEval.tokenResults : null;
+                const l1 = renderTokenizedPoemLine(c.line1, 0, evalRes, poem);
+                const l2 = renderTokenizedPoemLine(c.line2, l1.nextOffset, evalRes, poem);
+                const showTrans = ui.poemLiveTranslation ? isSelected || Boolean(evalRes) : Boolean(evalRes);
+                return `
+                  <section class="couplet-card ${isSelected ? 'is-selected' : ''}" data-couplet-idx="${idx}">
+                    <div class="para-header">
+                      <span class="para-index">Couplet ${idx + 1} of ${poem.couplets.length} ${isSelected ? '· Active' : ''}</span>
+                      <div class="row-wrap">
+                        <button class="btn btn-secondary btn-sm" data-hear-couplet="${idx}">Hear</button>
+                        <button class="btn ${isSelected ? 'btn-soft' : 'btn-secondary'} btn-sm" data-pick-couplet="${idx}">
+                          ${isSelected ? 'Reciting' : 'Recite'}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div class="couplet-verses">
+                      <div class="couplet-line">${l1.html}</div>
+                      <div class="couplet-line">${l2.html}</div>
+                    </div>
+
+                    ${
+                      ui.poemShowPhonetics
+                        ? `<p class="para-translit">${escapeHtml(c.phonetics)}</p>`
+                        : ''
+                    }
+
+                    ${
+                      showTrans
+                        ? `
+                      <div class="couplet-live-translation">
+                        <strong>Translation</strong>
+                        ${escapeHtml(c.translation)}
+                      </div>
+                    `
+                        : ''
+                    }
+
+                    ${
+                      ui.poemShowNotes && isSelected && c.note
+                        ? `<p style="margin:0.55rem 0 0;font-size:0.82rem;color:var(--ink-muted)"><strong>Literary Note:</strong> ${escapeHtml(c.note)}</p>`
+                        : ''
+                    }
+                  </section>
+                `;
+              })
+              .join('')}
+          </div>
+        </article>
+
+        <aside class="surface voice-panel stack-md" aria-label="Poetry pronunciation coach">
+          <div>
+            <span class="badge badge-accent">Poetry Recitation Coach</span>
+            <h2 style="margin-top:0.4rem">Recite Couplet ${ui.selectedCoupletIdx + 1} Aloud</h2>
+            <p style="margin:0;font-size:0.86rem;color:var(--ink-secondary)">
+              Read both hemistichs aloud in Farsi. Tap any dotted word for its poetic definition, and follow the live English translation as you recite.
+            </p>
+          </div>
+
+          <div class="row-wrap">
+            <button id="btn-poem-record" class="btn btn-record ${ui.isRecording ? 'is-recording' : ''}" style="flex:1" ${
+              !sttSupported ? 'disabled' : ''
+            }>
+              ${ui.isRecording ? 'Stop & Score Recitation' : 'Start Reciting Aloud'}
+            </button>
+            <button id="btn-poem-model" class="btn btn-secondary">Hear Model</button>
+          </div>
+
+          <div>
+            <div style="font-size:0.78rem;font-weight:700;color:var(--ink-muted);margin-bottom:0.35rem">LIVE TRANSCRIPT</div>
+            <div id="poem-transcript-box" class="transcript-box ${ui.liveTranscript ? 'farsi-text' : ''}">
+              ${
+                ui.liveTranscript
+                  ? escapeHtml(ui.liveTranscript)
+                  : '<span dir="ltr" style="color:var(--ink-muted)">Press Start Reciting Aloud and read the highlighted couplet...</span>'
+              }
+            </div>
+          </div>
+
+          ${
+            ui.poemEval
+              ? `
+            <div class="score-row">
+              <div class="score-pill">
+                <span>Pronunciation</span>
+                <strong style="color:${ui.poemEval.accuracy >= 75 ? 'var(--success)' : 'var(--accent-ink)'}">${ui.poemEval.accuracy}%</strong>
+              </div>
+              <div class="score-pill">
+                <span>Pace</span>
+                <strong>${ui.poemEval.wpm ? `${ui.poemEval.wpm} WPM` : '—'}</strong>
+              </div>
+            </div>
+            <div class="feedback-banner ${ui.poemEval.accuracy >= 75 ? 'is-correct' : 'is-hint'}">
+              ${escapeHtml(ui.poemEval.feedback)}
+            </div>
+            ${
+              ui.poemEval.missedWords.length
+                ? `
+              <div>
+                <div style="font-size:0.78rem;font-weight:700;color:var(--ink-muted)">TAP MISSED WORDS TO HEAR PRONUNCIATION</div>
+                <div class="missed-list">
+                  ${ui.poemEval.missedWords
+                    .map(
+                      (w) =>
+                        `<button class="missed-chip farsi-inline" data-poem-missed="${escapeHtml(w)}">${escapeHtml(w)}</button>`
+                    )
+                    .join('')}
+                </div>
+              </div>
+            `
+                : ''
+            }
+          `
+              : ''
+          }
+
+          ${
+            ui.selectedCoupletIdx + 1 < poem.couplets.length
+              ? `<button id="btn-next-couplet" class="btn btn-soft">Next Couplet (${ui.selectedCoupletIdx + 2}/${poem.couplets.length}) →</button>`
+              : ''
+          }
+
+          <details style="font-size:0.82rem;color:var(--ink-muted)">
+            <summary style="cursor:pointer;font-weight:600">No mic right now? Check via typed recall</summary>
+            <div class="stack-md" style="margin-top:0.6rem">
+              <textarea id="poem-manual-input" class="input-field farsi-text" rows="2" placeholder="بیت را اینجا بنویسید..."></textarea>
+              <button id="btn-poem-score-manual" class="btn btn-secondary btn-sm">Score Typed Couplet</button>
+            </div>
+          </details>
+        </aside>
+      </div>
+    </div>
+  `;
+
+  // Poet & poem selectors
+  container.querySelectorAll('[data-poet-filter]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      stopActiveMedia();
+      ui.poemPoetFilter = btn.dataset.poetFilter;
+      ui.selectedCoupletIdx = 0;
+      ui.liveTranscript = '';
+      ui.poemEval = null;
+      render();
+    });
+  });
+
+  container.querySelectorAll('[data-poem-idx]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      stopActiveMedia();
+      ui.poemIdx = Number(btn.dataset.poemIdx);
+      ui.selectedCoupletIdx = 0;
+      ui.liveTranscript = '';
+      ui.poemEval = null;
+      render();
+    });
+  });
+
+  // Toolbar toggles
+  document.getElementById('poem-toggle-live-trans')?.addEventListener('click', () => {
+    ui.poemLiveTranslation = !ui.poemLiveTranslation;
+    render();
+  });
+  document.getElementById('poem-toggle-phon')?.addEventListener('click', () => {
+    ui.poemShowPhonetics = !ui.poemShowPhonetics;
+    render();
+  });
+  document.getElementById('poem-toggle-notes')?.addEventListener('click', () => {
+    ui.poemShowNotes = !ui.poemShowNotes;
+    render();
+  });
+  document.getElementById('poem-cycle-speed')?.addEventListener('click', () => {
+    const rates = [0.8, 1.0, 1.15];
+    ui.speechRate = rates[(rates.indexOf(ui.speechRate) + 1) % rates.length];
+    render();
+  });
+
+  document.getElementById('poem-listen-full')?.addEventListener('click', () => {
+    const coupletKeys = poem.couplets.map((c) => `${c.line1}، ${c.line2}`);
+    speakSequence(coupletKeys, data.speechLang, ui.speechRate, {
+      onError: () => showToast('Audio unavailable offline — tap "Show Phonetics" for pronunciation.')
+    });
+    const res = awardXP(progress, 16, lang, 'input', 1.5);
+    notifyXp(res, `Reciting ${poem.poet} at ${ui.speechRate}x`);
+  });
+
+  container.querySelectorAll('[data-hear-couplet]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const idx = Number(btn.dataset.hearCouplet);
+      const c = poem.couplets[idx];
+      playAudio(`${c.line1}، ${c.line2}`, data.speechLang, ui.speechRate);
+      const res = awardXP(progress, 5, lang, 'input', 0.5);
+      notifyXp(res);
+    });
+  });
+
+  container.querySelectorAll('[data-pick-couplet]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      stopActiveMedia();
+      ui.selectedCoupletIdx = Number(btn.dataset.pickCouplet);
+      ui.liveTranscript = '';
+      ui.poemEval = null;
+      render();
+    });
+  });
+
+  document.getElementById('btn-next-couplet')?.addEventListener('click', () => {
+    stopActiveMedia();
+    if (ui.selectedCoupletIdx + 1 < poem.couplets.length) {
+      ui.selectedCoupletIdx += 1;
+      ui.liveTranscript = '';
+      ui.poemEval = null;
+      render();
+    }
+  });
+
+  container.querySelectorAll('[data-poem-word]').forEach((tok) => {
+    tok.addEventListener('click', () => {
+      const word = tok.dataset.poemWord;
+      if (!word) return;
+      const gloss = poem.glosses[word];
+      openGlossDrawer(
+        word,
+        gloss || {
+          pron: '',
+          meaning: 'Classical poetic word — listen to hear pronunciation or add to your Flashcards.',
+          bridge: `${poem.poet} · ${poem.poetFarsi}`,
+          example: activeCouplet.line1
+        }
+      );
+      playAudio(word, data.speechLang, 0.9);
+    });
+  });
+
+  document.getElementById('btn-poem-model')?.addEventListener('click', () => {
+    playAudio(activeCoupletAudioKey, data.speechLang, ui.speechRate);
+  });
+
+  const finishPoemScoring = (elapsed) => {
+    ui.poemEval = evaluateSpeech(activeCoupletText, ui.liveTranscript, lang, elapsed);
+    const xpRes = logReadingAttempt(progress, lang, {
+      passageId: `${poem.id}-c${ui.selectedCoupletIdx}`,
+      accuracy: ui.poemEval.accuracy,
+      wpm: ui.poemEval.wpm,
+      wordCount: coupletWords,
+      difficultyMult: poem.difficultyMult || 1.3
+    });
+    notifyXp(xpRes, `Recited with ${ui.poemEval.accuracy}% accuracy!`);
+  };
+
+  document.getElementById('btn-poem-record')?.addEventListener('click', () => {
+    if (ui.isRecording) {
+      const elapsed = (Date.now() - ui.recordStartedAt) / 1000;
+      stopActiveMedia();
+      if (ui.liveTranscript.trim()) finishPoemScoring(elapsed);
+      render();
+      return;
+    }
+
+    stopSpeaking();
+    ui.liveTranscript = '';
+    ui.poemEval = null;
+    ui.isRecording = true;
+    ui.recordStartedAt = Date.now();
+    render();
+
+    ui.recognizer = startListening(data.speechLang, {
+      onInterim: (text) => {
+        ui.liveTranscript = text;
+        const box = document.getElementById('poem-transcript-box');
+        if (box) {
+          box.classList.add('farsi-text');
+          box.textContent = text;
+        }
+      },
+      onError: (err) => {
+        ui.isRecording = false;
+        ui.recognizer = null;
+        showToast(
+          err === 'not-allowed'
+            ? 'Microphone permission denied — allow mic access in browser settings.'
+            : `Speech recognition error: ${err}`
+        );
+        render();
+      },
+      onEnd: () => {
+        if (ui.isRecording) {
+          const elapsed = (Date.now() - ui.recordStartedAt) / 1000;
+          ui.isRecording = false;
+          ui.recognizer = null;
+          if (ui.liveTranscript.trim()) finishPoemScoring(elapsed);
+          render();
+        }
+      }
+    });
+  });
+
+  document.getElementById('btn-poem-score-manual')?.addEventListener('click', () => {
+    const val = document.getElementById('poem-manual-input')?.value?.trim();
+    if (!val) return;
+    ui.liveTranscript = val;
+    finishPoemScoring(12);
+    render();
+  });
+
+  container.querySelectorAll('[data-poem-missed]').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      playAudio(chip.dataset.poemMissed, data.speechLang, 0.85);
+    });
+  });
+}
+
 // ---------- Activity Runner & Main Render ----------
 
 function renderActivityRunner(container) {
@@ -1773,14 +2241,14 @@ function renderActivityRunner(container) {
 
   const flat = getFlatSteps();
   const idx = flat.findIndex((s) => s.id === step.id);
-  const posLabel = idx >= 0 ? `Step ${idx + 1} of ${flat.length}` : 'Bonus Activity';
+  const barTitle = idx >= 0 ? `Step ${idx + 1} of ${flat.length} · ${step.title}` : step.title;
   const hasNext = idx >= 0 && idx + 1 < flat.length;
 
   container.innerHTML = `
     <div>
       <div class="activity-bar">
         <button id="btn-back-path" class="btn btn-secondary btn-sm">← Path</button>
-        <span class="activity-bar-title">${posLabel} · ${escapeHtml(step.title)}</span>
+        <span class="activity-bar-title">${escapeHtml(barTitle)}</span>
         ${
           step.id
             ? `<button id="btn-top-next" class="btn btn-primary btn-sm">${hasNext ? 'Next →' : 'Finish ✓'}</button>`
@@ -1789,7 +2257,7 @@ function renderActivityRunner(container) {
       </div>
       <div id="activity-mount"></div>
       ${
-        step.type !== 'quiz'
+        step.type !== 'quiz' && step.id
           ? `
         <div class="activity-footer-bar">
           <div>
@@ -1817,6 +2285,7 @@ function renderActivityRunner(container) {
 
   const mount = document.getElementById('activity-mount');
   if (step.type === 'read') renderReader(mount);
+  else if (step.type === 'poetry') renderPoetryStudio(mount);
   else if (step.type === 'hvpt') renderHvpt(mount, data, lang);
   else if (step.type === 'shadow') renderShadowing(mount, data, lang);
   else if (step.type === 'fluency') renderFluency432(mount, data, lang);

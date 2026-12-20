@@ -105,6 +105,16 @@ export function buildCurriculumForLanguage(data) {
           { id: 'fa-u4-432', type: 'fluency', title: '4/3/2 Speaking: نقش فناوری در زندگی', meta: 'Articulate Fluency', promptIdx: 1 },
           { id: 'fa-u4-boss', type: 'quiz', title: 'Unit Mastery Quiz', meta: '6 random questions · Boss Test', count: 6, isCheckpoint: true }
         ]
+      },
+      {
+        unit: 5,
+        title: 'Classical Persian Poetry · شعرخوانی',
+        subtitle: 'Recite iconic couplets from Hafez, Rumi, and Ferdowsi aloud with pronunciation feedback and live English translations.',
+        steps: [
+          { id: 'fa-u5-hafez', type: 'poetry', title: 'Hafez: یوسف گمگشته بازآید به کنعان', meta: 'Poetry Recitation · Live Translation', poemIdx: 0 },
+          { id: 'fa-u5-rumi', type: 'poetry', title: 'Rumi: بشنو از نی چون حکایت می‌کند', meta: 'Poetry Recitation · Masnavi', poemIdx: 2 },
+          { id: 'fa-u5-ferdowsi', type: 'poetry', title: 'Ferdowsi: به نام خداوند جان و خرد', meta: 'Poetry Recitation · Shahnameh', poemIdx: 4 }
+        ]
       }
     ];
   }

@@ -2,6 +2,8 @@
 // Focuses on Persian script reading fluency, elevating spoken colloquial Farsi (تهرونی/محاوره‌ای)
 // into rich written/literary register (کتابی/رسمی), idioms, and contemporary prose.
 
+import { FARSI_POEMS } from './farsi-poems.js';
+
 export const FARSI_DATA = {
   id: 'farsi',
   name: 'Farsi',
@@ -10,6 +12,7 @@ export const FARSI_DATA = {
   altSpeechLangs: ['fa-IR', 'fa'],
   dir: 'rtl',
   profileNote: 'Tailored for heritage speakers — bridges everyday spoken Farsi to fluent reading and richer written vocabulary.',
+  poems: FARSI_POEMS,
 
   passages: [
     {

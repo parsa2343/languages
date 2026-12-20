@@ -1505,6 +1505,78 @@ h3 {
   flex-wrap: wrap;
 }
 
+/* ---------- Classical Poetry Recitation Studio ---------- */
+
+.poetry-banner {
+  background: var(--bg-surface);
+  border: 1px solid hsla(158, 55%, 25%, 0.24);
+  border-radius: var(--radius-lg);
+  padding: 1.15rem 1.3rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+  box-shadow: var(--shadow-sm);
+}
+
+.couplet-card {
+  padding: 1.1rem 1.2rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-surface);
+  margin-bottom: 0.9rem;
+  transition: border-color var(--transition), background var(--transition);
+}
+
+.couplet-card.is-selected {
+  background: var(--bg-canvas);
+  border-color: var(--accent);
+  box-shadow: var(--shadow-sm);
+}
+
+.couplet-verses {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.65rem 1.4rem;
+  direction: rtl;
+  font-family: var(--font-farsi);
+  font-size: 1.3rem;
+  line-height: 2.2;
+  margin: 0.45rem 0 0.25rem;
+}
+
+.couplet-line {
+  text-align: right;
+}
+
+.couplet-live-translation {
+  margin-top: 0.65rem;
+  padding: 0.65rem 0.85rem;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-size: 0.92rem;
+  line-height: 1.55;
+}
+
+.couplet-live-translation strong {
+  display: block;
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin-bottom: 0.15rem;
+  opacity: 0.85;
+}
+
+@media (max-width: 720px) {
+  .couplet-verses {
+    grid-template-columns: 1fr;
+    gap: 0.15rem;
+    font-size: 1.22rem;
+  }
+}
+
 /* ---------- Responsive ---------- */
 
 @media (max-width: 900px) {
