@@ -1,5 +1,8 @@
-// Web Speech API wrapper for Text-to-Speech (Bimodal Reading / HVPT / Shadowing)
-// and Speech-to-Text (Read-Aloud Pronunciation Alignment & Voice Quiz)
+// Reliable Audio & Speech Engine for Verba
+// - Text-to-Speech: Uses native Web Speech voice when available for the target language,
+//   and automatically falls back to chunked online TTS audio when the OS lacks a voice
+//   (very common for Farsi fa-IR on macOS/Windows/Android/iOS!).
+// - Speech-to-Text: Live Web Speech Recognition with fuzzy Spanish/Farsi word alignment.
 
 export function isSpeechRecognitionSupported() {
   return Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
@@ -10,6 +13,9 @@ export function isSpeechSynthesisSupported() {
 }
 
 let cachedVoices = [];
+let activeAudio = null;
+let audioQueueToken = 0;
+
 if (isSpeechSynthesisSupported()) {
   const loadVoices = () => {
     cachedVoices = window.speechSynthesis.getVoices() || [];
@@ -19,35 +25,172 @@ if (isSpeechSynthesisSupported()) {
 }
 
 export function stopSpeaking() {
+  audioQueueToken += 1;
+  if (activeAudio) {
+    try {
+      activeAudio.pause();
+      activeAudio.src = '';
+    } catch {
+      // ignore
+    }
+    activeAudio = null;
+  }
   if (isSpeechSynthesisSupported()) {
-    window.speechSynthesis.cancel();
+    try {
+      window.speechSynthesis.cancel();
+    } catch {
+      // ignore
+    }
   }
 }
 
-export function speakText(text, langCode = 'es-ES', rate = 1.0, onEnd = null) {
-  if (!isSpeechSynthesisSupported()) {
+function findMatchingVoice(langCode) {
+  if (!isSpeechSynthesisSupported()) return null;
+  const voices = cachedVoices.length ? cachedVoices : window.speechSynthesis.getVoices() || [];
+  if (!voices.length) return null;
+  const target = langCode.toLowerCase();
+  const prefix = target.split('-')[0];
+  return (
+    voices.find((v) => v.lang.toLowerCase() === target) ||
+    voices.find((v) => v.lang.toLowerCase().startsWith(prefix + '-')) ||
+    voices.find((v) => v.lang.toLowerCase() === prefix) ||
+    null
+  );
+}
+
+function splitIntoAudioChunks(text, maxLen = 175) {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  if (!clean) return [];
+  if (clean.length <= maxLen) return [clean];
+
+  // Split on sentence boundaries (Latin and Persian punctuation)
+  const parts = clean.split(/(?<=[.!?؟،؛])\s+/);
+  const chunks = [];
+  let current = '';
+
+  for (const part of parts) {
+    if ((current + ' ' + part).trim().length <= maxLen) {
+      current = (current + ' ' + part).trim();
+    } else {
+      if (current) chunks.push(current);
+      if (part.length <= maxLen) {
+        current = part;
+      } else {
+        // Hard split long clauses by words
+        const words = part.split(' ');
+        let buf = '';
+        for (const w of words) {
+          if ((buf + ' ' + w).trim().length <= maxLen) {
+            buf = (buf + ' ' + w).trim();
+          } else {
+            if (buf) chunks.push(buf);
+            buf = w;
+          }
+        }
+        current = buf;
+      }
+    }
+  }
+  if (current) chunks.push(current);
+  return chunks;
+}
+
+function playOnlineTts(text, langCode, rate = 1.0, onEnd = null, onError = null) {
+  const tl = langCode.split('-')[0].toLowerCase();
+  const chunks = splitIntoAudioChunks(text, 175);
+  if (!chunks.length) {
     if (onEnd) onEnd();
     return false;
   }
-  window.speechSynthesis.cancel();
-  const utter = new SpeechSynthesisUtterance(text);
-  utter.lang = langCode;
-  utter.rate = rate;
 
-  const prefix = langCode.split('-')[0].toLowerCase();
-  const voices = cachedVoices.length ? cachedVoices : window.speechSynthesis.getVoices();
-  const exact = voices.find((v) => v.lang.toLowerCase() === langCode.toLowerCase());
-  const partial = voices.find((v) => v.lang.toLowerCase().startsWith(prefix));
-  if (exact || partial) {
-    utter.voice = exact || partial;
-  }
+  const myToken = ++audioQueueToken;
+  let idx = 0;
 
-  if (onEnd) {
-    utter.onend = onEnd;
-    utter.onerror = onEnd;
-  }
-  window.speechSynthesis.speak(utter);
+  const playNext = () => {
+    if (myToken !== audioQueueToken) return;
+    if (idx >= chunks.length) {
+      activeAudio = null;
+      if (onEnd) onEnd();
+      return;
+    }
+
+    const q = encodeURIComponent(chunks[idx]);
+    const url = `https://translate.googleapis.com/translate_tts?ie=UTF-8&client=gtx&tl=${tl}&q=${q}`;
+    const audio = new Audio(url);
+    audio.playbackRate = Math.max(0.6, Math.min(1.5, rate));
+    activeAudio = audio;
+
+    audio.onended = () => {
+      idx += 1;
+      playNext();
+    };
+    audio.onerror = () => {
+      // Try alternate client endpoint once if gtx fails
+      if (!audio._retried) {
+        audio._retried = true;
+        audio.src = `https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=${tl}&q=${q}`;
+        audio.play().catch(() => {
+          activeAudio = null;
+          if (onError) onError('audio-unavailable');
+          if (onEnd) onEnd();
+        });
+      } else {
+        activeAudio = null;
+        if (onError) onError('audio-unavailable');
+        if (onEnd) onEnd();
+      }
+    };
+
+    audio.play().catch(() => {
+      activeAudio = null;
+      if (onError) onError('autoplay-or-network');
+      if (onEnd) onEnd();
+    });
+  };
+
+  playNext();
   return true;
+}
+
+/**
+ * Speaks text reliably in the target language.
+ * Prefers a real matching native voice via Web Speech API; if none is installed on the device
+ * (common for Farsi fa-IR or minimal browsers), seamlessly streams chunked online TTS audio.
+ */
+export function speakText(text, langCode = 'es-ES', rate = 1.0, { onEnd, onError } = {}) {
+  if (!text || !text.trim()) return false;
+  stopSpeaking();
+
+  const matchingVoice = findMatchingVoice(langCode);
+
+  if (matchingVoice && isSpeechSynthesisSupported()) {
+    const myToken = ++audioQueueToken;
+    // Small timeout after cancel() works around Chrome/Safari bug that swallows immediate speak()
+    setTimeout(() => {
+      if (myToken !== audioQueueToken) return;
+      try {
+        window.speechSynthesis.resume();
+        const utter = new SpeechSynthesisUtterance(text);
+        utter.lang = langCode;
+        utter.voice = matchingVoice;
+        utter.rate = rate;
+        utter.onend = () => {
+          if (onEnd) onEnd();
+        };
+        utter.onerror = () => {
+          // Fallback to online TTS if native synthesis fails
+          playOnlineTts(text, langCode, rate, onEnd, onError);
+        };
+        window.speechSynthesis.speak(utter);
+      } catch {
+        playOnlineTts(text, langCode, rate, onEnd, onError);
+      }
+    }, 55);
+    return true;
+  }
+
+  // No matching local OS voice (e.g., Farsi on most systems) -> use online TTS audio directly
+  return playOnlineTts(text, langCode, rate, onEnd, onError);
 }
 
 export function startListening(langCode, { onInterim, onFinal, onError, onEnd }) {
@@ -103,11 +246,9 @@ export function startListening(langCode, { onInterim, onFinal, onError, onEnd })
 export function normalizeWord(raw, lang = 'spanish') {
   if (!raw) return '';
   let s = raw.trim().toLowerCase();
-  // Strip punctuation (Latin + Persian)
   s = s.replace(/[.,!?;:«»"“”'’()¿¡—–\-،؛؟…]/g, '');
 
   if (lang === 'farsi') {
-    // Normalize Arabic vs Persian characters & remove short vowel diacritics / ZWNJ
     s = s
       .replace(/ي/g, 'ی')
       .replace(/ك/g, 'ک')
@@ -116,7 +257,6 @@ export function normalizeWord(raw, lang = 'spanish') {
       .replace(/أ|إ|آ/g, 'ا')
       .replace(/[\u064B-\u065F\u0670\u200C\u200D]/g, '');
   } else {
-    // Strip Spanish diacritics for fuzzy comparison
     s = s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
   }
   return s;
@@ -145,10 +285,6 @@ function wordSimilarity(a, b) {
   return 1 - levenshtein(a, b) / maxLen;
 }
 
-/**
- * Aligns spoken voice-to-text transcript against target passage words.
- * Uses a forward lookahead window so one skipped/misheard word doesn't break alignment.
- */
 export function evaluateSpeech(targetText, spokenText, lang = 'spanish', elapsedSeconds = 0) {
   const targetTokens = targetText.trim().split(/\s+/).filter(Boolean);
   const spokenNorm = spokenText
@@ -168,7 +304,6 @@ export function evaluateSpeech(targetText, spokenText, lang = 'spanish', elapsed
       return { word: rawWord, status: 'matched' };
     }
 
-    // Search within a 5-word lookahead window in spoken transcript
     let bestIdx = -1;
     let bestSim = 0;
     const windowEnd = Math.min(spokenNorm.length, cursor + 6);
@@ -192,7 +327,6 @@ export function evaluateSpeech(targetText, spokenText, lang = 'spanish', elapsed
       return { word: rawWord, status: 'close' };
     }
 
-    // Also check slightly behind cursor in case of minor reordering
     const backStart = Math.max(0, cursor - 2);
     for (let j = backStart; j < cursor; j++) {
       if (wordSimilarity(normTarget, spokenNorm[j]) >= 0.85) {
@@ -218,7 +352,7 @@ export function evaluateSpeech(targetText, spokenText, lang = 'spanish', elapsed
   } else if (accuracy >= 75) {
     feedback = 'Strong reading flow! Tap any amber or red words below to hear their pronunciation and retry.';
   } else if (accuracy >= 50) {
-    feedback = 'Good start — listen once at 0.85x speed, then read the highlighted words aloud again.';
+    feedback = 'Good start — listen once at 0.8x speed, then read the highlighted words aloud again.';
   } else {
     feedback = 'Try listening to the paragraph first (bimodal reading-while-listening), then read aloud sentence by sentence.';
   }

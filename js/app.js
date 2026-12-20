@@ -31,8 +31,8 @@ const ui = {
   // Reader state
   passageIdx: 0,
   selectedParaIdx: 0,
-  showTranslations: true,
-  showTranslit: true,
+  showTranslations: false,
+  showTranslit: false,
   showNotes: true,
   speechRate: 1.0,
   isRecording: false,
@@ -45,8 +45,11 @@ const ui = {
   hvptIdx: 0,
   hvptTargetSide: 'a', // 'a' | 'b'
   hvptAnswered: null,
+  hvptShowPhonetics: false,
   shadowIdx: 0,
   shadowEval: null,
+  shadowShowPhonetics: false,
+  shadowShowDef: false,
   fluencyPromptIdx: 0,
   fluencyMode: 'sprint', // 'sprint' (60/45/30) | 'classic' (240/180/120)
   fluencyRound: 0, // 0, 1, 2
@@ -55,6 +58,7 @@ const ui = {
   fluencyTranscript: '',
   // SRS state
   srsRevealed: false,
+  srsShowPhonetics: false,
   srsQueue: [],
   srsVoiceFeedback: null,
   // Quiz state
@@ -62,6 +66,9 @@ const ui = {
   quizIndex: 0,
   quizScore: 0,
   quizCombo: 0,
+  quizMaxCombo: 0,
+  quizEarnedXp: 0,
+  quizFinalXp: 0,
   quizShowHint: false,
   quizAnswered: false,
   quizSelected: null,
@@ -73,6 +80,14 @@ const ui = {
 
 function activeData() {
   return LANGUAGE_MAP[progress.activeLang] || LANGUAGE_MAP[DEFAULT_LANG_ID];
+}
+
+function playAudio(text, langCode, rate = 1.0) {
+  speakText(text, langCode, rate, {
+    onError: () => {
+      showToast('Audio unavailable offline — tap "Show Phonetics" for pronunciation.');
+    }
+  });
 }
 
 function escapeHtml(str = '') {
@@ -120,7 +135,7 @@ function shuffle(arr) {
   return copy;
 }
 
-const LEVEL_RING_CIRCUMFERENCE = 2 * Math.PI * 17; // 106.814
+const LEVEL_RING_CIRCUMFERENCE = 2 * Math.PI * 19; // 119.381
 
 function getPassageDifficultyMult(passage) {
   const lvl = (passage?.level || '').toLowerCase();
@@ -260,8 +275,6 @@ function renderHome(container) {
 
   // Find the lowest strand to recommend next
   const lowestStrand = [...strandDefs].sort((a, b) => (strands[a.key] || 0) - (strands[b.key] || 0))[0];
-  const levelInfo = getLevelInfo(progress.xp || 0);
-  const levelPct = Math.round(levelInfo.progress * 100);
 
   container.innerHTML = `
     <div class="stack-lg">
@@ -274,20 +287,6 @@ function renderHome(container) {
           Recommended: ${escapeHtml(lowestStrand.name)}
         </button>
       </header>
-
-      <section class="surface" aria-label="Level progress">
-        <div class="row-between">
-          <div>
-            <span class="badge badge-accent">Level ${levelInfo.level}</span>
-            <strong style="margin-left:0.5rem;font-size:1rem">${levelInfo.currentXp} / ${levelInfo.neededXp} XP</strong>
-            <span style="color:var(--ink-muted);font-size:0.86rem;margin-left:0.35rem">to Level ${levelInfo.level + 1}</span>
-          </div>
-          <span style="font-size:0.82rem;color:var(--ink-muted)">Total earned: <strong>${levelInfo.totalXp} XP</strong></span>
-        </div>
-        <div class="progress-track" style="margin-top:0.65rem;height:9px">
-          <div class="progress-fill" style="width:${levelPct}%"></div>
-        </div>
-      </section>
 
       <section class="grid-4" aria-label="Key learning metrics">
         <div class="metric-card">
@@ -473,10 +472,10 @@ function renderReader(container) {
             <div class="row-wrap">
               ${
                 lang === 'farsi'
-                  ? `<button id="toggle-translit" class="toggle-chip ${ui.showTranslit ? 'is-on' : ''}">Transliteration</button>`
+                  ? `<button id="toggle-translit" class="toggle-chip ${ui.showTranslit ? 'is-on' : ''}">${ui.showTranslit ? 'Hide Phonetics' : 'Show Phonetics'}</button>`
                   : ''
               }
-              <button id="toggle-trans" class="toggle-chip ${ui.showTranslations ? 'is-on' : ''}">Translation</button>
+              <button id="toggle-trans" class="toggle-chip ${ui.showTranslations ? 'is-on' : ''}">${ui.showTranslations ? 'Hide Definitions' : 'Show Definitions'}</button>
               <button id="toggle-notes" class="toggle-chip ${ui.showNotes ? 'is-on' : ''}">${
                 lang === 'farsi' ? 'Spoken ↔ Formal' : 'French Bridge'
               }</button>
@@ -644,7 +643,7 @@ function renderReader(container) {
   document.getElementById('listen-full')?.addEventListener('click', () => {
     const full = passage.paragraphs.map((p) => p.text).join(' ');
     const fullWords = full.trim().split(/\s+/).filter(Boolean).length;
-    speakText(full, data.speechLang, ui.speechRate);
+    playAudio(full, data.speechLang, ui.speechRate);
     const res = awardXP(progress, Math.round((8 + fullWords * 0.12) * diffMult), lang, 'input', Math.max(1.5, passage.minutes * 0.4));
     notifyXp(res, `Playing full story at ${ui.speechRate}x`);
   });
@@ -654,7 +653,7 @@ function renderReader(container) {
       const idx = Number(btn.dataset.listenPara);
       const pText = passage.paragraphs[idx].text;
       const wCount = pText.trim().split(/\s+/).filter(Boolean).length;
-      speakText(pText, data.speechLang, ui.speechRate);
+      playAudio(pText, data.speechLang, ui.speechRate);
       const res = awardXP(progress, Math.max(4, Math.round(wCount * 0.22 * diffMult)), lang, 'input', 0.5);
       notifyXp(res);
     });
@@ -684,12 +683,12 @@ function renderReader(container) {
           example: ''
         }
       );
-      speakText(word, data.speechLang, 0.9);
+      playAudio(word, data.speechLang, 0.9);
     });
   });
 
   document.getElementById('btn-read-listen-active')?.addEventListener('click', () => {
-    speakText(selectedPara.text, data.speechLang, ui.speechRate);
+    playAudio(selectedPara.text, data.speechLang, ui.speechRate);
   });
 
   document.getElementById('btn-read-record')?.addEventListener('click', () => {
@@ -774,7 +773,7 @@ function renderReader(container) {
 
   container.querySelectorAll('[data-pronounce-missed]').forEach((chip) => {
     chip.addEventListener('click', () => {
-      speakText(chip.dataset.pronounceMissed, data.speechLang, 0.8);
+      playAudio(chip.dataset.pronounceMissed, data.speechLang, 0.8);
     });
   });
 }
@@ -835,6 +834,9 @@ function renderHvpt(stage, data, lang) {
       <div class="row-wrap">
         <button id="hvpt-play" class="btn btn-primary">Play Mystery Word</button>
         <button id="hvpt-play-slow" class="btn btn-secondary">Play Slowly (0.75x)</button>
+        <button id="hvpt-phonetics-toggle" class="toggle-chip ${ui.hvptShowPhonetics ? 'is-on' : ''}">
+          ${ui.hvptShowPhonetics ? 'Hide Phonetics' : 'Show Phonetics'}
+        </button>
         <button id="hvpt-next" class="btn btn-soft">Next Contrast →</button>
       </div>
 
@@ -847,11 +849,13 @@ function renderHvpt(stage, data, lang) {
               if (side === ui.hvptTargetSide) cls = 'is-correct';
               else if (side === ui.hvptAnswered) cls = 'is-wrong';
             }
+            const showPron = ui.hvptShowPhonetics || Boolean(ui.hvptAnswered);
+            const showDef = Boolean(ui.hvptAnswered);
             return `
               <button class="choice-btn ${cls}" data-hvpt-pick="${side}" ${ui.hvptAnswered ? 'disabled' : ''}>
                 <div class="${data.dir === 'rtl' ? 'farsi-text' : ''}" style="font-size:1.45rem;font-weight:700">${escapeHtml(item.word)}</div>
-                <div style="font-size:0.84rem;color:var(--ink-muted)">/${escapeHtml(item.pron)}/</div>
-                <div style="font-size:0.9rem;margin-top:0.2rem">${escapeHtml(item.meaning)}</div>
+                ${showPron ? `<div style="font-size:0.86rem;color:var(--accent-ink);margin-top:0.2rem">Sounds like: <strong>${escapeHtml(item.pron)}</strong></div>` : ''}
+                ${showDef ? `<div style="font-size:0.9rem;margin-top:0.25rem;color:var(--ink-secondary)">Definition: ${escapeHtml(item.meaning)}</div>` : ''}
               </button>
             `;
           })
@@ -864,8 +868,8 @@ function renderHvpt(stage, data, lang) {
         <div class="feedback-banner ${ui.hvptAnswered === ui.hvptTargetSide ? 'is-correct' : 'is-wrong'}">
           ${
             ui.hvptAnswered === ui.hvptTargetSide
-              ? `Spot on! You heard "${target.word}" (${target.meaning}).`
-              : `Close! The audio was "${target.word}" (${target.meaning}). Listen to both side by side.`
+              ? `Spot on! You heard "${target.word}" (${target.pron}) — ${target.meaning}.`
+              : `Close! The audio was "${target.word}" (${target.pron}) — ${target.meaning}. Listen to both side by side.`
           }
         </div>
         <div class="row-wrap">
@@ -879,15 +883,20 @@ function renderHvpt(stage, data, lang) {
   `;
 
   document.getElementById('hvpt-play')?.addEventListener('click', () => {
-    speakText(target.word, data.speechLang, 1.0);
+    playAudio(target.word, data.speechLang, 1.0);
   });
   document.getElementById('hvpt-play-slow')?.addEventListener('click', () => {
-    speakText(target.word, data.speechLang, 0.75);
+    playAudio(target.word, data.speechLang, 0.75);
+  });
+  document.getElementById('hvpt-phonetics-toggle')?.addEventListener('click', () => {
+    ui.hvptShowPhonetics = !ui.hvptShowPhonetics;
+    render();
   });
   document.getElementById('hvpt-next')?.addEventListener('click', () => {
     ui.hvptIdx = (ui.hvptIdx + 1) % pairs.length;
     ui.hvptTargetSide = Math.random() < 0.5 ? 'a' : 'b';
     ui.hvptAnswered = null;
+    ui.hvptShowPhonetics = false;
     render();
   });
   stage.querySelectorAll('[data-hvpt-pick]').forEach((btn) => {
@@ -899,8 +908,8 @@ function renderHvpt(stage, data, lang) {
       render();
     });
   });
-  document.getElementById('hvpt-hear-a')?.addEventListener('click', () => speakText(pair.a.word, data.speechLang, 0.9));
-  document.getElementById('hvpt-hear-b')?.addEventListener('click', () => speakText(pair.b.word, data.speechLang, 0.9));
+  document.getElementById('hvpt-hear-a')?.addEventListener('click', () => playAudio(pair.a.word, data.speechLang, 0.9));
+  document.getElementById('hvpt-hear-b')?.addEventListener('click', () => playAudio(pair.b.word, data.speechLang, 0.9));
 }
 
 function renderShadowing(stage, data, lang) {
@@ -919,8 +928,24 @@ function renderShadowing(stage, data, lang) {
       <h2>${escapeHtml(clip.title)}</h2>
       <div class="surface-subtle stack-md">
         <div class="${data.dir === 'rtl' ? 'farsi-block' : ''}" style="font-size:1.35rem;font-weight:600">${escapeHtml(clip.text)}</div>
-        <div style="font-size:0.88rem;color:var(--accent-ink);font-weight:600">Stress &amp; Rhythm: ${escapeHtml(clip.stressGuide)}</div>
-        <div style="font-size:0.9rem;color:var(--ink-secondary)">${escapeHtml(clip.translation)}</div>
+        ${
+          ui.shadowShowPhonetics
+            ? `<div style="font-size:0.88rem;color:var(--accent-ink);font-weight:600">Phonetic Guide: ${escapeHtml(clip.stressGuide)}</div>`
+            : ''
+        }
+        ${
+          ui.shadowShowDef
+            ? `<div style="font-size:0.9rem;color:var(--ink-secondary)"><strong>Definition:</strong> ${escapeHtml(clip.translation)}</div>`
+            : ''
+        }
+      </div>
+      <div class="row-wrap">
+        <button id="sh-toggle-phon" class="toggle-chip ${ui.shadowShowPhonetics ? 'is-on' : ''}">
+          ${ui.shadowShowPhonetics ? 'Hide Phonetics' : 'Show Phonetic Sounds'}
+        </button>
+        <button id="sh-toggle-def" class="toggle-chip ${ui.shadowShowDef ? 'is-on' : ''}">
+          ${ui.shadowShowDef ? 'Hide Definition' : 'See Definition'}
+        </button>
       </div>
       <div style="font-size:0.86rem;color:var(--ink-secondary)"><strong>Coach Tip:</strong> ${escapeHtml(clip.rhythmTip)}</div>
 
@@ -945,12 +970,22 @@ function renderShadowing(stage, data, lang) {
     </div>
   `;
 
-  document.getElementById('sh-slow')?.addEventListener('click', () => speakText(clip.text, data.speechLang, 0.8));
-  document.getElementById('sh-norm')?.addEventListener('click', () => speakText(clip.text, data.speechLang, 1.0));
+  document.getElementById('sh-toggle-phon')?.addEventListener('click', () => {
+    ui.shadowShowPhonetics = !ui.shadowShowPhonetics;
+    render();
+  });
+  document.getElementById('sh-toggle-def')?.addEventListener('click', () => {
+    ui.shadowShowDef = !ui.shadowShowDef;
+    render();
+  });
+  document.getElementById('sh-slow')?.addEventListener('click', () => playAudio(clip.text, data.speechLang, 0.8));
+  document.getElementById('sh-norm')?.addEventListener('click', () => playAudio(clip.text, data.speechLang, 1.0));
   document.getElementById('sh-next')?.addEventListener('click', () => {
     stopActiveMedia();
     ui.shadowIdx = (ui.shadowIdx + 1) % clips.length;
     ui.shadowEval = null;
+    ui.shadowShowPhonetics = false;
+    ui.shadowShowDef = false;
     render();
   });
 
@@ -1223,10 +1258,21 @@ function renderSrs(container) {
       <div class="flashcard">
         <span class="badge">${card.id.includes('custom') ? 'Saved from Reading' : data.name + ' Core Deck'}</span>
         <div class="card-term ${data.dir === 'rtl' ? 'farsi-text' : ''}">${escapeHtml(card.term)}</div>
-        ${card.pron ? `<div class="card-pron">/${escapeHtml(card.pron)}/</div>` : ''}
+        ${
+          card.pron && (ui.srsShowPhonetics || ui.srsRevealed)
+            ? `<div class="card-pron">Sounds like: <strong>${escapeHtml(card.pron)}</strong></div>`
+            : ''
+        }
 
         <div class="row-wrap" style="margin-top:0.25rem">
           <button id="srs-listen" class="btn btn-secondary btn-sm">Listen</button>
+          ${
+            card.pron && !ui.srsRevealed
+              ? `<button id="srs-phonetics-btn" class="toggle-chip ${ui.srsShowPhonetics ? 'is-on' : ''}">${
+                  ui.srsShowPhonetics ? 'Hide Phonetics' : 'Show Phonetics'
+                }</button>`
+              : ''
+          }
           ${
             sttSupported
               ? `<button id="srs-speak-check" class="btn btn-sm ${ui.isRecording ? 'btn-record is-recording' : 'btn-soft'}">${
@@ -1244,9 +1290,10 @@ function renderSrs(container) {
 
         ${
           !ui.srsRevealed
-            ? `<button id="srs-reveal" class="btn btn-primary" style="margin-top:1.1rem">Show Meaning &amp; Bridge</button>`
+            ? `<button id="srs-reveal" class="btn btn-primary" style="margin-top:1.1rem">See Answer &amp; Definition</button>`
             : `
           <div class="card-answer-block">
+            <div style="font-size:0.78rem;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:var(--ink-muted)">Definition</div>
             <div style="font-size:1.18rem;font-weight:700">${escapeHtml(card.meaning)}</div>
             ${card.bridge ? `<div class="gloss-bridge" style="margin:0">${escapeHtml(card.bridge)}</div>` : ''}
             ${
@@ -1268,7 +1315,12 @@ function renderSrs(container) {
   `;
 
   document.getElementById('srs-listen')?.addEventListener('click', () => {
-    speakText(card.term, data.speechLang, 0.9);
+    playAudio(card.term, data.speechLang, 0.9);
+  });
+
+  document.getElementById('srs-phonetics-btn')?.addEventListener('click', () => {
+    ui.srsShowPhonetics = !ui.srsShowPhonetics;
+    render();
   });
 
   document.getElementById('srs-reveal')?.addEventListener('click', () => {
@@ -1283,6 +1335,7 @@ function renderSrs(container) {
       const diffMult = (termWords >= 2 ? 1.2 : 1.0) * (card.id.includes('custom') ? 1.15 : 1.0);
       const { xpResult } = reviewSrsCard(progress, lang, card.id, Number(btn.dataset.rate), diffMult);
       ui.srsRevealed = false;
+      ui.srsShowPhonetics = false;
       ui.srsVoiceFeedback = null;
       notifyXp(xpResult);
       render();
@@ -1534,14 +1587,14 @@ function renderQuiz(container) {
   });
 
   document.getElementById('quiz-play-audio')?.addEventListener('click', () => {
-    speakText(q.audioText, data.speechLang, 1.0);
+    playAudio(q.audioText, data.speechLang, 1.0);
   });
   document.getElementById('quiz-play-slow')?.addEventListener('click', () => {
-    speakText(q.audioText, data.speechLang, 0.8);
+    playAudio(q.audioText, data.speechLang, 0.8);
   });
 
   document.getElementById('quiz-speak-model')?.addEventListener('click', () => {
-    speakText(q.targetText, data.speechLang, 0.9);
+    playAudio(q.targetText, data.speechLang, 0.9);
   });
 
   document.getElementById('quiz-speak-selfpass')?.addEventListener('click', () => {
@@ -1722,7 +1775,7 @@ function init() {
   document.getElementById('gloss-close')?.addEventListener('click', closeGlossDrawer);
   document.getElementById('gloss-speak')?.addEventListener('click', () => {
     if (currentGlossPayload) {
-      speakText(currentGlossPayload.word, activeData().speechLang, 0.85);
+      playAudio(currentGlossPayload.word, activeData().speechLang, 0.85);
     }
   });
   document.getElementById('gloss-save')?.addEventListener('click', () => {
