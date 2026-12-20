@@ -1627,4 +1627,42 @@ function init() {
   render();
 }
 
+// ---------- PWA Service Worker & Install Prompt ----------
+
+function setupPwa() {
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => {
+        // Ignore registration errors in restricted contexts
+      });
+    });
+  }
+
+  let deferredPrompt = null;
+  const installBtn = document.getElementById('btn-install-app');
+
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    deferredPrompt = e;
+    if (installBtn) installBtn.hidden = false;
+  });
+
+  installBtn?.addEventListener('click', async () => {
+    if (!deferredPrompt) return;
+    deferredPrompt.prompt();
+    const { outcome } = await deferredPrompt.userChoice;
+    deferredPrompt = null;
+    installBtn.hidden = true;
+    if (outcome === 'accepted') {
+      showToast('Verba installed! You can now launch it like a native app.');
+    }
+  });
+
+  window.addEventListener('appinstalled', () => {
+    if (installBtn) installBtn.hidden = true;
+    deferredPrompt = null;
+  });
+}
+
 init();
+setupPwa();
