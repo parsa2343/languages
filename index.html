@@ -3,9 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Safar &amp; Viaje — Evidence-Based Spanish &amp; Farsi Studio</title>
-  <meta name="description" content="An evidence-based language learning studio for Spanish and Farsi, combining extensive glossed reading, voice-to-text pronunciation feedback, spaced repetition, and vocal fluency training." />
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23C85A32'/%3E%3Ctext x='32' y='44' font-size='30' text-anchor='middle' fill='white' font-family='Georgia,serif'%3ES%3C/text%3E%3C/svg%3E" />
+  <title>Verba — Evidence-Based Language Learning Studio</title>
+  <meta name="description" content="Verba is an extensible, research-backed language studio combining extensive glossed reading, voice-to-text pronunciation feedback, spaced repetition, and vocal fluency training." />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%231B5E46'/%3E%3Ctext x='32' y='44' font-size='32' text-anchor='middle' fill='white' font-family='Georgia,serif'%3EV%3C/text%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Vazirmatn:wght@400;500;600;700&display=swap" rel="stylesheet" />
@@ -15,24 +15,15 @@
   <header class="topbar" id="app-header">
     <div class="topbar-inner">
       <div class="brand">
-        <span class="brand-mark" aria-hidden="true">سفر</span>
+        <span class="brand-mark" aria-hidden="true">V</span>
         <div class="brand-text">
-          <span class="brand-name">Safar &amp; Viaje</span>
+          <span class="brand-name">Verba</span>
           <span class="brand-sub">Language Studio</span>
         </div>
       </div>
 
-      <div class="lang-switcher" role="tablist" aria-label="Target language">
-        <button id="switch-spanish" class="lang-btn is-active" role="tab" aria-selected="true" data-lang="spanish">
-          <span class="lang-code">ES</span>
-          <span class="lang-label">Español</span>
-          <span class="lang-level">A1–A2 · FR Bridge</span>
-        </button>
-        <button id="switch-farsi" class="lang-btn" role="tab" aria-selected="false" data-lang="farsi">
-          <span class="lang-code farsi-inline">فا</span>
-          <span class="lang-label">Farsi</span>
-          <span class="lang-level">Heritage · Reading &amp; Vocab</span>
-        </button>
+      <div id="lang-switcher" class="lang-switcher" role="tablist" aria-label="Target language">
+        <!-- Populated dynamically from data/languages.js -->
       </div>
 
       <div class="header-stats" aria-label="Daily progress summary">
@@ -87,7 +78,7 @@
 
   <footer class="app-footer">
     <div class="footer-inner">
-      <p>Built on Second Language Acquisition research: Nation's Four Strands, Glossed Extensive Reading, HVPT, Shadowing, 4/3/2 Fluency &amp; Spaced Retrieval.</p>
+      <p>Verba — Built on Second Language Acquisition research: Nation's Four Strands, Glossed Extensive Reading, HVPT, Shadowing, 4/3/2 Fluency &amp; Spaced Retrieval.</p>
       <div class="footer-actions">
         <button id="btn-export-progress" class="text-btn">Export Progress</button>
         <button id="btn-reset-progress" class="text-btn text-btn-danger">Reset Progress</button>

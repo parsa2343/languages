@@ -1,8 +1,8 @@
-import { SPANISH_DATA } from '../data/spanish.js';
-import { FARSI_DATA } from '../data/farsi.js';
+import { LANGUAGES, LANGUAGE_MAP, DEFAULT_LANG_ID } from '../data/languages.js';
 import {
   loadProgress,
   saveProgress,
+  ensureLangState,
   awardXP,
   reviewSrsCard,
   getDueCards,
@@ -18,14 +18,8 @@ import {
   speakText,
   stopSpeaking,
   startListening,
-  evaluateSpeech,
-  normalizeWord
+  evaluateSpeech
 } from './speech.js';
-
-const CURRICULA = {
-  spanish: SPANISH_DATA,
-  farsi: FARSI_DATA
-};
 
 // ---------- Application State ----------
 
@@ -77,7 +71,7 @@ const ui = {
 // ---------- Helpers ----------
 
 function activeData() {
-  return CURRICULA[progress.activeLang];
+  return LANGUAGE_MAP[progress.activeLang] || LANGUAGE_MAP[DEFAULT_LANG_ID];
 }
 
 function escapeHtml(str = '') {
@@ -192,8 +186,8 @@ function closeGlossDrawer() {
 
 function renderHome(container) {
   const data = activeData();
-  const lang = progress.activeLang;
-  const langState = progress.languages[lang];
+  const lang = data.id;
+  const langState = ensureLangState(progress, lang);
   const strands = langState.strands;
   const totalMins = Math.max(1, strands.input + strands.output + strands.language + strands.fluency);
 
@@ -1096,7 +1090,8 @@ function renderSrs(container) {
   const data = activeData();
   const lang = progress.activeLang;
   const due = getDueCards(progress, lang, data.flashcards);
-  const allCount = data.flashcards.length + (progress.languages[lang].customCards?.length || 0);
+  const langState = ensureLangState(progress, lang);
+  const allCount = data.flashcards.length + (langState.customCards?.length || 0);
   const mastered = getMasteredCount(progress, lang);
   const sttSupported = isSpeechRecognitionSupported();
 
@@ -1124,8 +1119,8 @@ function renderSrs(container) {
     document.getElementById('srs-practice-all')?.addEventListener('click', () => {
       // Reset dueAt on one card for bonus practice
       const randomCard = data.flashcards[Math.floor(Math.random() * data.flashcards.length)];
-      if (progress.languages[lang].srs[randomCard.id]) {
-        progress.languages[lang].srs[randomCard.id].dueAt = 0;
+      if (langState.srs[randomCard.id]) {
+        langState.srs[randomCard.id].dueAt = 0;
         saveProgress(progress);
       }
       render();
@@ -1546,14 +1541,27 @@ function render() {
 
 // ---------- Global Listeners ----------
 
-function init() {
-  document.querySelectorAll('.lang-btn').forEach((btn) => {
+function renderLangSwitcher() {
+  const switcher = document.getElementById('lang-switcher');
+  if (!switcher) return;
+  switcher.innerHTML = LANGUAGES.map(
+    (l) => `
+    <button id="switch-${escapeHtml(l.id)}" class="lang-btn" role="tab" aria-selected="false" data-lang="${escapeHtml(l.id)}">
+      <span class="lang-code ${l.dir === 'rtl' ? 'farsi-inline' : ''}">${escapeHtml(l.code)}</span>
+      <span class="lang-label">${escapeHtml(l.name)}</span>
+      <span class="lang-level">${escapeHtml(l.shortLevel || '')}</span>
+    </button>
+  `
+  ).join('');
+
+  switcher.querySelectorAll('.lang-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       const nextLang = btn.dataset.lang;
       if (nextLang === progress.activeLang) return;
       stopActiveMedia();
       closeGlossDrawer();
       progress.activeLang = nextLang;
+      ensureLangState(progress, nextLang);
       saveProgress(progress);
       ui.passageIdx = 0;
       ui.selectedParaIdx = 0;
@@ -1569,6 +1577,13 @@ function init() {
       render();
     });
   });
+}
+
+function init() {
+  if (!LANGUAGE_MAP[progress.activeLang]) {
+    progress.activeLang = DEFAULT_LANG_ID;
+  }
+  renderLangSwitcher();
 
   document.querySelectorAll('.nav-tab').forEach((tab) => {
     tab.addEventListener('click', () => navigate(tab.dataset.view));
@@ -1599,7 +1614,7 @@ function init() {
   });
 
   document.getElementById('btn-reset-progress')?.addEventListener('click', () => {
-    if (window.confirm('Reset all Spanish and Farsi learning progress?')) {
+    if (window.confirm('Reset all learning progress across all languages?')) {
       stopActiveMedia();
       progress = resetProgress();
       ui.quizItems = [];

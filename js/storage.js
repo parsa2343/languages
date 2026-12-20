@@ -1,7 +1,10 @@
-// LocalStorage persistence for Safar & Viaje
-// Tracks Nation's Four Strands, SM-2 Spaced Repetition, XP, streak, reading WPM/accuracy, and quizzes.
+// LocalStorage persistence for Verba
+// Dynamically supports any language registered in data/languages.js.
 
-const STORAGE_KEY = 'safar_viaje_progress_v1';
+import { DEFAULT_LANG_ID } from '../data/languages.js';
+
+const STORAGE_KEY = 'verba_studio_progress_v1';
+const LEGACY_STORAGE_KEY = 'safar_viaje_progress_v1';
 
 function todayKey() {
   return new Date().toISOString().slice(0, 10);
@@ -10,13 +13,13 @@ function todayKey() {
 function defaultLangState() {
   return {
     strands: {
-      input: 0,     // Meaning-focused reading & listening minutes
-      output: 0,    // Meaning-focused speaking minutes
-      language: 0,  // SRS, glossing, HVPT, quizzes
-      fluency: 0    // Shadowing, 4/3/2, read-aloud speed
+      input: 0,
+      output: 0,
+      language: 0,
+      fluency: 0
     },
-    srs: {},         // { [cardId]: { interval, ease, reps, dueAt } }
-    customCards: [], // Cards saved by clicking words in the Reading Studio
+    srs: {},
+    customCards: [],
     readingHistory: [],
     quizHistory: [],
     completedPassages: []
@@ -25,35 +28,52 @@ function defaultLangState() {
 
 function defaultState() {
   return {
-    activeLang: 'spanish',
+    activeLang: DEFAULT_LANG_ID,
     xp: 0,
     streak: 1,
     lastActiveDate: todayKey(),
-    languages: {
-      spanish: defaultLangState(),
-      farsi: defaultLangState()
-    }
+    languages: {}
   };
+}
+
+export function ensureLangState(state, langId) {
+  if (!state.languages) state.languages = {};
+  if (!state.languages[langId]) {
+    state.languages[langId] = defaultLangState();
+  } else {
+    state.languages[langId] = {
+      ...defaultLangState(),
+      ...state.languages[langId],
+      strands: {
+        ...defaultLangState().strands,
+        ...(state.languages[langId].strands || {})
+      }
+    };
+  }
+  return state.languages[langId];
 }
 
 export function loadProgress() {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return defaultState();
+    const raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(LEGACY_STORAGE_KEY);
+    if (!raw) {
+      const fresh = defaultState();
+      ensureLangState(fresh, DEFAULT_LANG_ID);
+      return fresh;
+    }
     const parsed = JSON.parse(raw);
-    const base = defaultState();
     const merged = {
-      ...base,
+      ...defaultState(),
       ...parsed,
-      languages: {
-        spanish: { ...defaultLangState(), ...(parsed.languages?.spanish || {}) },
-        farsi: { ...defaultLangState(), ...(parsed.languages?.farsi || {}) }
-      }
+      languages: parsed.languages || {}
     };
+    ensureLangState(merged, merged.activeLang || DEFAULT_LANG_ID);
     updateStreak(merged);
     return merged;
   } catch {
-    return defaultState();
+    const fresh = defaultState();
+    ensureLangState(fresh, DEFAULT_LANG_ID);
+    return fresh;
   }
 }
 
@@ -82,17 +102,16 @@ export function saveProgress(state) {
 
 export function awardXP(state, amount, lang, strand, minutes = 1) {
   state.xp = (state.xp || 0) + amount;
-  if (lang && strand && state.languages[lang]) {
-    state.languages[lang].strands[strand] =
-      Math.round(((state.languages[lang].strands[strand] || 0) + minutes) * 10) / 10;
+  if (lang && strand) {
+    const ls = ensureLangState(state, lang);
+    ls.strands[strand] = Math.round(((ls.strands[strand] || 0) + minutes) * 10) / 10;
   }
   saveProgress(state);
 }
 
-// SM-2 Spaced Repetition scheduling (Kim & Webb 2022: spaced retrieval drives durable retention)
-// quality: 1 = Again, 2 = Hard, 3 = Good, 4 = Easy
 export function reviewSrsCard(state, lang, cardId, quality) {
-  const srsMap = state.languages[lang].srs;
+  const ls = ensureLangState(state, lang);
+  const srsMap = ls.srs;
   const prev = srsMap[cardId] || { interval: 0, ease: 2.5, reps: 0, dueAt: 0 };
 
   let { interval, ease, reps } = prev;
@@ -101,7 +120,7 @@ export function reviewSrsCard(state, lang, cardId, quality) {
 
   if (quality === 1) {
     reps = 0;
-    interval = 0.01; // ~15 minutes
+    interval = 0.01;
     ease = Math.max(1.3, ease - 0.2);
   } else {
     reps += 1;
@@ -128,8 +147,9 @@ export function reviewSrsCard(state, lang, cardId, quality) {
 }
 
 export function getDueCards(state, lang, builtInCards) {
-  const all = [...builtInCards, ...(state.languages[lang].customCards || [])];
-  const srsMap = state.languages[lang].srs || {};
+  const ls = ensureLangState(state, lang);
+  const all = [...builtInCards, ...(ls.customCards || [])];
+  const srsMap = ls.srs || {};
   const now = Date.now();
   return all.filter((card) => {
     const rec = srsMap[card.id];
@@ -138,16 +158,16 @@ export function getDueCards(state, lang, builtInCards) {
 }
 
 export function getMasteredCount(state, lang) {
-  const srsMap = state.languages[lang].srs || {};
-  return Object.values(srsMap).filter((rec) => rec.reps >= 2 && rec.interval >= 3).length;
+  const ls = ensureLangState(state, lang);
+  return Object.values(ls.srs || {}).filter((rec) => rec.reps >= 2 && rec.interval >= 3).length;
 }
 
 export function addCustomCard(state, lang, card) {
-  const list = state.languages[lang].customCards;
-  if (list.some((c) => c.term === card.term)) {
+  const ls = ensureLangState(state, lang);
+  if (ls.customCards.some((c) => c.term === card.term)) {
     return false;
   }
-  list.push({
+  ls.customCards.push({
     id: `${lang}-custom-${Date.now()}`,
     ...card
   });
@@ -156,35 +176,38 @@ export function addCustomCard(state, lang, card) {
 }
 
 export function logReadingAttempt(state, lang, { passageId, accuracy, wpm }) {
-  const langState = state.languages[lang];
-  langState.readingHistory.unshift({
+  const ls = ensureLangState(state, lang);
+  ls.readingHistory.unshift({
     passageId,
     accuracy,
     wpm,
     timestamp: Date.now()
   });
-  langState.readingHistory = langState.readingHistory.slice(0, 30);
-  if (accuracy >= 70 && !langState.completedPassages.includes(passageId)) {
-    langState.completedPassages.push(passageId);
+  ls.readingHistory = ls.readingHistory.slice(0, 30);
+  if (accuracy >= 70 && !ls.completedPassages.includes(passageId)) {
+    ls.completedPassages.push(passageId);
   }
   awardXP(state, Math.max(12, Math.round(accuracy * 0.3)), lang, 'fluency', 2);
   awardXP(state, 5, lang, 'input', 2);
 }
 
 export function logQuizResult(state, lang, { score, total }) {
-  const langState = state.languages[lang];
-  langState.quizHistory.unshift({
+  const ls = ensureLangState(state, lang);
+  ls.quizHistory.unshift({
     score,
     total,
     timestamp: Date.now()
   });
-  langState.quizHistory = langState.quizHistory.slice(0, 20);
+  ls.quizHistory = ls.quizHistory.slice(0, 20);
   awardXP(state, score * 12 + 10, lang, 'language', 3);
 }
 
 export function resetProgress() {
   localStorage.removeItem(STORAGE_KEY);
-  return defaultState();
+  localStorage.removeItem(LEGACY_STORAGE_KEY);
+  const fresh = defaultState();
+  ensureLangState(fresh, DEFAULT_LANG_ID);
+  return fresh;
 }
 
 export function exportProgressJson(state) {
@@ -192,7 +215,7 @@ export function exportProgressJson(state) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `safar-viaje-progress-${todayKey()}.json`;
+  a.download = `verba-progress-${todayKey()}.json`;
   a.click();
   URL.revokeObjectURL(url);
 }
