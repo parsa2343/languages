@@ -1,4 +1,5 @@
 import { LANGUAGES, LANGUAGE_MAP, DEFAULT_LANG_ID } from '../data/languages.js';
+import { buildCurriculumForLanguage } from '../data/curriculum.js';
 import {
   loadProgress,
   saveProgress,
@@ -27,7 +28,8 @@ import {
 let progress = loadProgress();
 
 const ui = {
-  view: 'home', // 'home' | 'read' | 'vocal' | 'srs' | 'quiz'
+  view: 'path', // 'path' | 'activity'
+  activeStep: null,
   // Reader state
   passageIdx: 0,
   selectedParaIdx: 0,
@@ -41,25 +43,26 @@ const ui = {
   liveTranscript: '',
   lastEval: null,
   // Vocal Lab state
-  vocalTab: 'hvpt', // 'hvpt' | 'shadow' | '432'
   hvptIdx: 0,
-  hvptTargetSide: 'a', // 'a' | 'b'
+  hvptTargetSide: 'a',
   hvptAnswered: null,
   hvptShowPhonetics: false,
+  hvptSubset: null,
   shadowIdx: 0,
   shadowEval: null,
   shadowShowPhonetics: false,
   shadowShowDef: false,
   fluencyPromptIdx: 0,
-  fluencyMode: 'sprint', // 'sprint' (60/45/30) | 'classic' (240/180/120)
-  fluencyRound: 0, // 0, 1, 2
+  fluencyMode: 'sprint',
+  fluencyRound: 0,
   fluencyRemaining: 60,
   fluencyTimerId: null,
   fluencyTranscript: '',
   // SRS state
   srsRevealed: false,
   srsShowPhonetics: false,
-  srsQueue: [],
+  srsCardRange: null,
+  srsSessionIdx: 0,
   srsVoiceFeedback: null,
   // Quiz state
   quizItems: [],
@@ -170,10 +173,6 @@ function updateChrome() {
     btn.setAttribute('aria-selected', String(active));
   });
 
-  document.querySelectorAll('.nav-tab').forEach((tab) => {
-    tab.classList.toggle('is-active', tab.dataset.view === ui.view);
-  });
-
   const streakEl = document.getElementById('header-streak');
   if (streakEl) streakEl.textContent = String(progress.streak || 1);
   const streakPill = document.getElementById('header-streak-pill');
@@ -193,11 +192,6 @@ function updateChrome() {
   if (lvlRing) {
     lvlRing.title = `Level ${info.level} · ${info.currentXp} / ${info.neededXp} XP to Level ${info.level + 1}`;
   }
-
-  const due = getDueCards(progress, lang, activeData().flashcards).length;
-  const dueBadge = document.getElementById('nav-srs-due');
-  dueBadge.textContent = String(due);
-  dueBadge.hidden = due === 0;
 }
 
 // ---------- Gloss Popover ----------
@@ -212,7 +206,7 @@ function openGlossDrawer(word, info) {
   wordEl.textContent = word;
   wordEl.className = `gloss-word ${data.dir === 'rtl' ? 'farsi-text' : ''}`;
 
-  document.getElementById('gloss-pron').textContent = info.pron ? `/${info.pron}/` : '';
+  document.getElementById('gloss-pron').textContent = info.pron ? `Sounds like: ${info.pron}` : '';
   document.getElementById('gloss-meaning').textContent = info.meaning || 'Click Listen to hear pronunciation.';
 
   const bridgeEl = document.getElementById('gloss-bridge');
@@ -240,93 +234,141 @@ function closeGlossDrawer() {
   currentGlossPayload = null;
 }
 
-// ---------- View 1: Progress & Plan (Home) ----------
+// ---------- Curriculum Helpers ----------
 
-function renderHome(container) {
+function getCurriculumUnits() {
+  return buildCurriculumForLanguage(activeData());
+}
+
+function getFlatSteps() {
+  return getCurriculumUnits().flatMap((u) =>
+    u.steps.map((s) => ({ ...s, unitNum: u.unit, unitTitle: u.title }))
+  );
+}
+
+function getNextStep(langState, flatSteps) {
+  const doneSet = new Set(langState.completedSteps || []);
+  return flatSteps.find((s) => !doneSet.has(s.id)) || flatSteps[0];
+}
+
+function markStepCompleted(stepId) {
+  if (!stepId) return;
+  const langState = ensureLangState(progress, progress.activeLang);
+  if (!langState.completedSteps.includes(stepId)) {
+    langState.completedSteps.push(stepId);
+    saveProgress(progress);
+  }
+}
+
+function launchStep(step) {
+  stopActiveMedia();
+  closeGlossDrawer();
+  ui.view = 'activity';
+  ui.activeStep = step;
+
+  if (step.type === 'read') {
+    ui.passageIdx = step.passageIdx || 0;
+    ui.selectedParaIdx = 0;
+    ui.liveTranscript = '';
+    ui.lastEval = null;
+  } else if (step.type === 'hvpt') {
+    ui.hvptSubset = step.pairIndices || null;
+    ui.hvptIdx = step.pairIndices ? step.pairIndices[0] : 0;
+    ui.hvptTargetSide = Math.random() < 0.5 ? 'a' : 'b';
+    ui.hvptAnswered = null;
+    ui.hvptShowPhonetics = false;
+  } else if (step.type === 'shadow') {
+    ui.shadowIdx = step.clipIdx || 0;
+    ui.shadowEval = null;
+    ui.shadowShowPhonetics = false;
+    ui.shadowShowDef = false;
+  } else if (step.type === 'fluency') {
+    ui.fluencyPromptIdx = step.promptIdx || 0;
+    ui.fluencyRound = 0;
+    ui.fluencyRemaining = getFluencyDurations()[0];
+    ui.fluencyTranscript = '';
+  } else if (step.type === 'srs') {
+    ui.srsCardRange = step.cardRange || null;
+    ui.srsSessionIdx = 0;
+    ui.srsRevealed = false;
+    ui.srsShowPhonetics = false;
+    ui.srsVoiceFeedback = null;
+  } else if (step.type === 'quiz') {
+    startNewQuiz(step.count || 5);
+  }
+
+  render();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+function advanceToNextStep() {
+  const flat = getFlatSteps();
+  if (ui.activeStep) {
+    markStepCompleted(ui.activeStep.id);
+    const idx = flat.findIndex((s) => s.id === ui.activeStep.id);
+    if (idx >= 0 && idx + 1 < flat.length) {
+      launchStep(flat[idx + 1]);
+      return;
+    }
+  }
+  ui.view = 'path';
+  ui.activeStep = null;
+  render();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+// ---------- Main View: Guided Curriculum Path ----------
+
+function renderCurriculumPath(container) {
   const data = activeData();
   const lang = data.id;
   const langState = ensureLangState(progress, lang);
+  const units = getCurriculumUnits();
+  const flatSteps = getFlatSteps();
+  const doneSet = new Set(langState.completedSteps || []);
+  const nextStep = getNextStep(langState, flatSteps);
+  const doneCount = flatSteps.filter((s) => doneSet.has(s.id)).length;
+  const coursePct = Math.round((doneCount / Math.max(1, flatSteps.length)) * 100);
+
   const strands = langState.strands;
   const totalMins = Math.max(1, strands.input + strands.output + strands.language + strands.fluency);
-
   const mastered = getMasteredCount(progress, lang);
   const totalDeck = data.flashcards.length + (langState.customCards?.length || 0);
-  const dueCount = getDueCards(progress, lang, data.flashcards).length;
-
   const avgAcc = langState.readingHistory.length
-    ? Math.round(
-        langState.readingHistory.reduce((s, r) => s + r.accuracy, 0) / langState.readingHistory.length
-      )
-    : null;
-
-  const avgWpm = langState.readingHistory.filter((r) => r.wpm > 0).length
-    ? Math.round(
-        langState.readingHistory.filter((r) => r.wpm > 0).reduce((s, r) => s + r.wpm, 0) /
-          langState.readingHistory.filter((r) => r.wpm > 0).length
-      )
+    ? Math.round(langState.readingHistory.reduce((s, r) => s + r.accuracy, 0) / langState.readingHistory.length)
     : null;
 
   const strandDefs = [
-    { key: 'input', name: 'Meaning-Focused Input', desc: 'Extensive glossed reading & bimodal listening', targetView: 'read' },
-    { key: 'output', name: 'Meaning-Focused Output', desc: '4/3/2 speaking & communicative production', targetView: 'vocal' },
-    { key: 'language', name: 'Language-Focused Learning', desc: 'SRS flashcards, HVPT sounds & quizzes', targetView: 'srs' },
-    { key: 'fluency', name: 'Fluency Development', desc: 'Read-aloud speed & shadowing automaticity', targetView: 'read' }
+    { key: 'input', name: 'Meaning-Focused Input', desc: 'Glossed reading & bimodal audio' },
+    { key: 'output', name: 'Meaning-Focused Output', desc: '4/3/2 speaking sprints' },
+    { key: 'language', name: 'Language-Focused Learning', desc: 'SRS, HVPT & checkpoint quizzes' },
+    { key: 'fluency', name: 'Fluency Development', desc: 'Read-aloud & shadowing flow' }
   ];
 
-  // Find the lowest strand to recommend next
-  const lowestStrand = [...strandDefs].sort((a, b) => (strands[a.key] || 0) - (strands[b.key] || 0))[0];
+  let globalNum = 0;
 
   container.innerHTML = `
     <div class="stack-lg">
-      <header class="page-header">
-        <div>
-          <h1>${escapeHtml(data.name)} Studio</h1>
-          <p class="page-lead">${escapeHtml(data.profileNote)}</p>
+      <section class="continue-hero">
+        <div style="min-width:0;flex:1">
+          <span class="hero-kicker">${escapeHtml(data.name)} Curriculum · ${doneCount}/${flatSteps.length} completed (${coursePct}%)</span>
+          <h1 class="${data.dir === 'rtl' && /[\u0600-\u06FF]/.test(nextStep.title) ? 'farsi-text' : ''}">${escapeHtml(nextStep.title)}</h1>
+          <p>Unit ${nextStep.unitNum}: ${escapeHtml(nextStep.unitTitle)} · ${escapeHtml(nextStep.meta)}</p>
         </div>
-        <button id="home-quick-start" class="btn btn-primary">
-          Recommended: ${escapeHtml(lowestStrand.name)}
-        </button>
-      </header>
-
-      <section class="grid-4" aria-label="Key learning metrics">
-        <div class="metric-card">
-          <div class="metric-label">Words Mastered</div>
-          <div class="metric-value">${mastered} <span style="font-size:1rem;color:var(--ink-muted)">/ ${totalDeck}</span></div>
-          <div class="metric-sub">${dueCount} cards due for spaced review</div>
-        </div>
-        <div class="metric-card">
-          <div class="metric-label">Passages Completed</div>
-          <div class="metric-value">${langState.completedPassages.length} <span style="font-size:1rem;color:var(--ink-muted)">/ ${data.passages.length}</span></div>
-          <div class="metric-sub">Extensive &amp; glossed reading</div>
-        </div>
-        <div class="metric-card">
-          <div class="metric-label">Read-Aloud Accuracy</div>
-          <div class="metric-value">${avgAcc !== null ? `${avgAcc}%` : '—'}</div>
-          <div class="metric-sub">${avgWpm ? `Avg pace: ${avgWpm} WPM` : 'Try Read & Speak to benchmark'}</div>
-        </div>
-        <div class="metric-card">
-          <div class="metric-label">Quizzes Finished</div>
-          <div class="metric-value">${langState.quizHistory.length}</div>
-          <div class="metric-sub">${
-            langState.quizHistory[0]
-              ? `Last score: ${langState.quizHistory[0].score}/${langState.quizHistory[0].total}`
-              : 'Mixed-format active retrieval'
-          }</div>
+        <div class="row-wrap">
+          <button id="btn-continue-next" class="btn btn-hero">
+            ${doneCount === 0 ? 'Start Curriculum →' : 'Continue Next →'}
+          </button>
+          <button id="btn-pop-quiz" class="btn btn-hero-ghost">Random Quiz</button>
         </div>
       </section>
 
-      <section class="surface">
-        <div class="row-between">
-          <div>
-            <h2>Nation's Four Strands Balance</h2>
-            <p class="page-lead" style="font-size:0.88rem">Research shows optimal language growth balances all four strands evenly (25% each).</p>
-          </div>
-          <span class="badge badge-accent">${(() => {
-            const m = Math.round(strands.input + strands.output + strands.language + strands.fluency);
-            return `${m} practice ${m === 1 ? 'min' : 'mins'} logged`;
-          })()}</span>
-        </div>
-        <div class="strand-list">
+      <details class="surface" style="padding:1rem 1.25rem">
+        <summary style="cursor:pointer;font-weight:700;font-size:0.92rem;display:flex;justify-content:space-between;align-items:center;list-style:none">
+          <span>Your Progress &amp; Four Strands Balance</span>
+          <span class="badge badge-accent">${mastered}/${totalDeck} words · ${avgAcc !== null ? `${avgAcc}% read-aloud` : `${doneCount} steps done`}</span>
+        </summary>
+        <div class="strand-list" style="margin-top:0.9rem">
           ${strandDefs
             .map((s) => {
               const val = Math.round(strands[s.key] || 0);
@@ -347,61 +389,70 @@ function renderHome(container) {
             })
             .join('')}
         </div>
-      </section>
+      </details>
 
-      <section>
-        <h2 style="margin-bottom:0.85rem">Choose a Practice Format</h2>
-        <div class="grid-2">
-          <button class="action-card" data-jump="read">
-            <div>
-              <span class="action-kicker">Extensive Reading + Voice-to-Text</span>
-              <h3>Long-Form Read &amp; Speak Studio</h3>
-              <p>Read engaging stories with click-to-gloss vocabulary, bimodal audio playback, and live voice-to-text pronunciation scoring.</p>
-            </div>
-            <span class="badge badge-accent">${data.passages.length} curated stories →</span>
-          </button>
-
-          <button class="action-card" data-jump="vocal">
-            <div>
-              <span class="action-kicker">HVPT · Shadowing · 4/3/2 Timer</span>
-              <h3>Vocal &amp; Pronunciation Lab</h3>
-              <p>Train tricky sound/script contrasts, shadow natural rhythm &amp; stress, and build spontaneous fluency with 4/3/2 speaking sprints.</p>
-            </div>
-            <span class="badge badge-accent">3 vocal drills →</span>
-          </button>
-
-          <button class="action-card" data-jump="srs">
-            <div>
-              <span class="action-kicker">Spaced Retrieval (SM-2)</span>
-              <h3>Smart Flashcards</h3>
-              <p>${
-                lang === 'spanish'
-                  ? 'Master high-frequency Spanish phrases, French cognates, and false friends with spaced active recall.'
-                  : 'Level up from colloquial spoken Farsi to rich literary &amp; news vocabulary in Persian script.'
-              }</p>
-            </div>
-            <span class="badge badge-accent">${dueCount} due now →</span>
-          </button>
-
-          <button class="action-card" data-jump="quiz">
-            <div>
-              <span class="action-kicker">Mixed-Format Retrieval</span>
-              <h3>Random Quiz Generator</h3>
-              <p>Test yourself with randomized context cloze, audio comprehension, cognate/register bridges, and speak-aloud challenges.</p>
-            </div>
-            <span class="badge badge-accent">Start 6-question quiz →</span>
-          </button>
-        </div>
-      </section>
+      ${units
+        .map((unit) => {
+          const unitDone = unit.steps.filter((s) => doneSet.has(s.id)).length;
+          return `
+            <section class="unit-card">
+              <div class="unit-header">
+                <div>
+                  <span class="unit-kicker">Unit ${unit.unit}</span>
+                  <h2 style="margin:0.15rem 0 0">${escapeHtml(unit.title)}</h2>
+                  <p class="unit-sub">${escapeHtml(unit.subtitle)}</p>
+                </div>
+                <span class="badge ${unitDone === unit.steps.length ? 'badge-accent' : ''}">${unitDone}/${unit.steps.length}</span>
+              </div>
+              <div class="step-list">
+                ${unit.steps
+                  .map((step) => {
+                    globalNum += 1;
+                    const isDone = doneSet.has(step.id);
+                    const isCurrent = nextStep && step.id === nextStep.id;
+                    const badgeIcon = isDone ? '✓' : step.isCheckpoint ? '★' : String(globalNum);
+                    return `
+                      <button
+                        class="step-node ${isDone ? 'is-done' : ''} ${isCurrent ? 'is-current' : ''} ${step.isCheckpoint ? 'is-checkpoint' : ''}"
+                        data-step-id="${escapeHtml(step.id)}"
+                      >
+                        <span class="step-badge-num">${badgeIcon}</span>
+                        <span class="step-body">
+                          <span class="step-title">${escapeHtml(step.title)}</span>
+                          <span class="step-meta">${escapeHtml(step.meta)}</span>
+                        </span>
+                        <span class="step-cta">${isDone ? 'Replay' : isCurrent ? 'Start →' : 'Open'}</span>
+                      </button>
+                    `;
+                  })
+                  .join('')}
+              </div>
+            </section>
+          `;
+        })
+        .join('')}
     </div>
   `;
 
-  document.getElementById('home-quick-start')?.addEventListener('click', () => {
-    navigate(lowestStrand.targetView);
+  document.getElementById('btn-continue-next')?.addEventListener('click', () => {
+    launchStep(nextStep);
   });
 
-  container.querySelectorAll('[data-jump]').forEach((btn) => {
-    btn.addEventListener('click', () => navigate(btn.dataset.jump));
+  document.getElementById('btn-pop-quiz')?.addEventListener('click', () => {
+    launchStep({
+      id: null,
+      type: 'quiz',
+      title: 'Pop Random Quiz',
+      meta: '5 random questions · Bonus XP',
+      count: 5
+    });
+  });
+
+  container.querySelectorAll('[data-step-id]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const found = flatSteps.find((s) => s.id === btn.dataset.stepId);
+      if (found) launchStep(found);
+    });
   });
 }
 
@@ -1389,9 +1440,9 @@ const QUIZ_TYPE_BASE_XP = {
   speak: 18
 };
 
-function startNewQuiz() {
+function startNewQuiz(count = 6) {
   const data = activeData();
-  ui.quizItems = shuffle(data.quizBank).slice(0, 6);
+  ui.quizItems = shuffle(data.quizBank).slice(0, Math.min(count, data.quizBank.length));
   ui.quizIndex = 0;
   ui.quizScore = 0;
   ui.quizCombo = 0;
@@ -1420,9 +1471,10 @@ function recordQuizQuestionXp(q, isCorrect, speakAcc = 100) {
 function renderQuiz(container) {
   const data = activeData();
   const lang = progress.activeLang;
-  if (!ui.quizItems.length) startNewQuiz();
+  if (!ui.quizItems.length) startNewQuiz(ui.activeStep?.count || 5);
 
   if (ui.quizFinished) {
+    if (ui.activeStep?.id) markStepCompleted(ui.activeStep.id);
     const pct = Math.round((ui.quizScore / ui.quizItems.length) * 100);
     const levelInfo = getLevelInfo(progress.xp || 0);
     container.innerHTML = `
@@ -1444,17 +1496,23 @@ function renderQuiz(container) {
             }
           </p>
           <div class="row-wrap">
-            <button id="quiz-again" class="btn btn-primary">Generate New Random Quiz</button>
-            <button id="quiz-home" class="btn btn-secondary">Back to Progress</button>
+            ${
+              ui.activeStep?.id
+                ? `<button id="quiz-continue-path" class="btn btn-primary">Continue to Next Activity →</button>`
+                : ''
+            }
+            <button id="quiz-again" class="btn ${ui.activeStep?.id ? 'btn-secondary' : 'btn-primary'}">New Random Quiz</button>
+            <button id="quiz-home" class="btn btn-secondary">Back to Curriculum</button>
           </div>
         </div>
       </div>
     `;
+    document.getElementById('quiz-continue-path')?.addEventListener('click', () => advanceToNextStep());
     document.getElementById('quiz-again')?.addEventListener('click', () => {
-      startNewQuiz();
+      startNewQuiz(ui.activeStep?.count || 5);
       render();
     });
-    document.getElementById('quiz-home')?.addEventListener('click', () => navigate('home'));
+    document.getElementById('quiz-home')?.addEventListener('click', () => navigate('path'));
     return;
   }
 
@@ -1699,15 +1757,75 @@ function renderQuiz(container) {
   });
 }
 
-// ---------- Navigation & Main Render ----------
+// ---------- Activity Runner & Main Render ----------
+
+function renderActivityRunner(container) {
+  const data = activeData();
+  const lang = data.id;
+  const step = ui.activeStep;
+  if (!step) {
+    renderCurriculumPath(container);
+    return;
+  }
+
+  const flat = getFlatSteps();
+  const idx = flat.findIndex((s) => s.id === step.id);
+  const posLabel = idx >= 0 ? `Step ${idx + 1} of ${flat.length}` : 'Bonus Activity';
+  const hasNext = idx >= 0 && idx + 1 < flat.length;
+
+  container.innerHTML = `
+    <div>
+      <div class="activity-bar">
+        <button id="btn-back-path" class="btn btn-secondary btn-sm">← Path</button>
+        <span class="activity-bar-title">${posLabel} · ${escapeHtml(step.title)}</span>
+        ${
+          step.id
+            ? `<button id="btn-top-next" class="btn btn-primary btn-sm">${hasNext ? 'Next →' : 'Finish ✓'}</button>`
+            : `<button id="btn-top-done" class="btn btn-soft btn-sm">Done</button>`
+        }
+      </div>
+      <div id="activity-mount"></div>
+      ${
+        step.type !== 'quiz'
+          ? `
+        <div class="activity-footer-bar">
+          <div>
+            <strong>Finished this activity?</strong>
+            <div style="font-size:0.82rem;color:var(--ink-secondary)">Mark it complete and move to the next step in your curriculum.</div>
+          </div>
+          <button id="btn-complete-continue" class="btn btn-primary">
+            ${hasNext ? 'Complete & Next Activity →' : 'Complete Curriculum ✓'}
+          </button>
+        </div>
+      `
+          : ''
+      }
+    </div>
+  `;
+
+  document.getElementById('btn-back-path')?.addEventListener('click', () => navigate('path'));
+  document.getElementById('btn-top-done')?.addEventListener('click', () => navigate('path'));
+  document.getElementById('btn-top-next')?.addEventListener('click', () => advanceToNextStep());
+  document.getElementById('btn-complete-continue')?.addEventListener('click', () => {
+    const res = awardXP(progress, 12, lang, 'language', 0.5);
+    notifyXp(res, 'Step completed!');
+    advanceToNextStep();
+  });
+
+  const mount = document.getElementById('activity-mount');
+  if (step.type === 'read') renderReader(mount);
+  else if (step.type === 'hvpt') renderHvpt(mount, data, lang);
+  else if (step.type === 'shadow') renderShadowing(mount, data, lang);
+  else if (step.type === 'fluency') renderFluency432(mount, data, lang);
+  else if (step.type === 'srs') renderSrs(mount);
+  else if (step.type === 'quiz') renderQuiz(mount);
+}
 
 function navigate(view) {
   stopActiveMedia();
   closeGlossDrawer();
-  ui.view = view;
-  if (view === 'quiz' && (!ui.quizItems.length || ui.quizFinished)) {
-    startNewQuiz();
-  }
+  ui.view = view === 'activity' ? 'activity' : 'path';
+  if (ui.view === 'path') ui.activeStep = null;
   render();
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
@@ -1715,11 +1833,11 @@ function navigate(view) {
 function render() {
   updateChrome();
   const main = document.getElementById('app-main');
-  if (ui.view === 'home') renderHome(main);
-  else if (ui.view === 'read') renderReader(main);
-  else if (ui.view === 'vocal') renderVocalLab(main);
-  else if (ui.view === 'srs') renderSrs(main);
-  else if (ui.view === 'quiz') renderQuiz(main);
+  if (ui.view === 'activity' && ui.activeStep) {
+    renderActivityRunner(main);
+  } else {
+    renderCurriculumPath(main);
+  }
 }
 
 // ---------- Global Listeners ----------
@@ -1732,7 +1850,6 @@ function renderLangSwitcher() {
     <button id="switch-${escapeHtml(l.id)}" class="lang-btn" role="tab" aria-selected="false" data-lang="${escapeHtml(l.id)}">
       <span class="lang-code ${l.dir === 'rtl' ? 'farsi-inline' : ''}">${escapeHtml(l.code)}</span>
       <span class="lang-label">${escapeHtml(l.name)}</span>
-      <span class="lang-level">${escapeHtml(l.shortLevel || '')}</span>
     </button>
   `
   ).join('');
@@ -1746,6 +1863,8 @@ function renderLangSwitcher() {
       progress.activeLang = nextLang;
       ensureLangState(progress, nextLang);
       saveProgress(progress);
+      ui.view = 'path';
+      ui.activeStep = null;
       ui.passageIdx = 0;
       ui.selectedParaIdx = 0;
       ui.liveTranscript = '';
@@ -1755,6 +1874,7 @@ function renderLangSwitcher() {
       ui.shadowIdx = 0;
       ui.shadowEval = null;
       ui.srsRevealed = false;
+      ui.srsShowPhonetics = false;
       ui.srsVoiceFeedback = null;
       ui.quizItems = [];
       render();
@@ -1768,9 +1888,7 @@ function init() {
   }
   renderLangSwitcher();
 
-  document.querySelectorAll('.nav-tab').forEach((tab) => {
-    tab.addEventListener('click', () => navigate(tab.dataset.view));
-  });
+  document.getElementById('brand-home-btn')?.addEventListener('click', () => navigate('path'));
 
   document.getElementById('gloss-close')?.addEventListener('click', closeGlossDrawer);
   document.getElementById('gloss-speak')?.addEventListener('click', () => {
@@ -1800,6 +1918,8 @@ function init() {
     if (window.confirm('Reset all learning progress across all languages?')) {
       stopActiveMedia();
       progress = resetProgress();
+      ui.view = 'path';
+      ui.activeStep = null;
       ui.quizItems = [];
       ui.lastEval = null;
       render();
@@ -1810,7 +1930,6 @@ function init() {
   document.getElementById('header-level-ring')?.addEventListener('click', () => {
     const info = getLevelInfo(progress.xp || 0);
     showToast(`Level ${info.level} · ${info.currentXp} / ${info.neededXp} XP to Level ${info.level + 1}`);
-    if (ui.view !== 'home') navigate('home');
   });
 
   render();

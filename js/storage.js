@@ -22,7 +22,8 @@ function defaultLangState() {
     customCards: [],
     readingHistory: [],
     quizHistory: [],
-    completedPassages: []
+    completedPassages: [],
+    completedSteps: []
   };
 }
 

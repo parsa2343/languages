@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Verba — Evidence-Based Language Learning Studio</title>
-  <meta name="description" content="Verba is an extensible, research-backed language studio combining extensive glossed reading, voice-to-text pronunciation feedback, spaced repetition, and vocal fluency training." />
+  <meta name="description" content="Verba is an extensible, research-backed language studio with a guided curriculum combining glossed long-form reading, voice-to-text pronunciation feedback, spaced repetition, vocal fluency, and random quizzes." />
   <meta name="theme-color" content="#1B5E46" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -21,13 +21,10 @@
 <body data-lang="spanish">
   <header class="topbar" id="app-header">
     <div class="topbar-inner">
-      <div class="brand">
+      <button type="button" class="brand" id="brand-home-btn" aria-label="Verba Home">
         <span class="brand-mark" aria-hidden="true">V</span>
-        <div class="brand-text">
-          <span class="brand-name">Verba</span>
-          <span class="brand-sub">Language Studio</span>
-        </div>
-      </div>
+        <span class="brand-name">Verba</span>
+      </button>
 
       <div id="lang-switcher" class="lang-switcher" role="tablist" aria-label="Target language">
         <!-- Populated dynamically from data/languages.js -->
@@ -40,7 +37,7 @@
         </div>
 
         <button class="level-ring-btn" id="header-level-ring" type="button" title="Level 1 · 0 / 100 XP">
-          <svg class="level-ring-svg" viewBox="0 0 48 48" width="48" height="48" aria-hidden="true">
+          <svg class="level-ring-svg" viewBox="0 0 48 48" width="44" height="44" aria-hidden="true">
             <circle class="level-ring-track" cx="24" cy="24" r="19" />
             <circle class="level-ring-fill" id="header-level-arc" cx="24" cy="24" r="19" />
           </svg>
@@ -48,22 +45,10 @@
         </button>
       </div>
     </div>
-
-    <nav class="primary-nav" aria-label="Learning modules">
-      <div class="nav-inner">
-        <button id="nav-home" class="nav-tab is-active" data-view="home">Progress &amp; Plan</button>
-        <button id="nav-read" class="nav-tab" data-view="read">Read &amp; Speak</button>
-        <button id="nav-vocal" class="nav-tab" data-view="vocal">Vocal Lab</button>
-        <button id="nav-srs" class="nav-tab" data-view="srs">
-          Flashcards <span id="nav-srs-due" class="due-count" hidden>0</span>
-        </button>
-        <button id="nav-quiz" class="nav-tab" data-view="quiz">Random Quiz</button>
-      </div>
-    </nav>
   </header>
 
   <main class="app-main" id="app-main" tabindex="-1">
-    <!-- Dynamic view content rendered by js/app.js -->
+    <!-- Guided Curriculum Path or Active Activity Runner rendered by js/app.js -->
   </main>
 
   <!-- Word Gloss Popover -->
@@ -89,7 +74,7 @@
 
   <footer class="app-footer">
     <div class="footer-inner">
-      <p>Verba — Built on Second Language Acquisition research: Nation's Four Strands, Glossed Extensive Reading, HVPT, Shadowing, 4/3/2 Fluency &amp; Spaced Retrieval.</p>
+      <p>Verba — Guided curriculum built on Nation's Four Strands, Glossed Reading, HVPT, Shadowing, 4/3/2 Fluency &amp; Spaced Retrieval.</p>
       <div class="footer-actions">
         <button id="btn-export-progress" class="text-btn">Export Progress</button>
         <button id="btn-reset-progress" class="text-btn text-btn-danger">Reset Progress</button>
