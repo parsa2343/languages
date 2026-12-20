@@ -18,6 +18,7 @@ import {
 import {
   isSpeechRecognitionSupported,
   speakText,
+  speakSequence,
   stopSpeaking,
   startListening,
   evaluateSpeech
@@ -692,9 +693,11 @@ function renderReader(container) {
   const paraWordCount = selectedPara.text.trim().split(/\s+/).filter(Boolean).length;
 
   document.getElementById('listen-full')?.addEventListener('click', () => {
-    const full = passage.paragraphs.map((p) => p.text).join(' ');
-    const fullWords = full.trim().split(/\s+/).filter(Boolean).length;
-    playAudio(full, data.speechLang, ui.speechRate);
+    const paraTexts = passage.paragraphs.map((p) => p.text);
+    const fullWords = paraTexts.join(' ').trim().split(/\s+/).filter(Boolean).length;
+    speakSequence(paraTexts, data.speechLang, ui.speechRate, {
+      onError: () => showToast('Audio unavailable offline — tap "Show Phonetics" for pronunciation.')
+    });
     const res = awardXP(progress, Math.round((8 + fullWords * 0.12) * diffMult), lang, 'input', Math.max(1.5, passage.minutes * 0.4));
     notifyXp(res, `Playing full story at ${ui.speechRate}x`);
   });

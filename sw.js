@@ -1,6 +1,6 @@
 // Verba Service Worker — enables PWA installation and offline app-shell caching
 
-const CACHE_NAME = 'verba-shell-v4';
+const CACHE_NAME = 'verba-shell-v5';
 const APP_SHELL = [
   './',
   './index.html',
@@ -13,6 +13,7 @@ const APP_SHELL = [
   './data/curriculum.js',
   './data/spanish.js',
   './data/farsi.js',
+  './data/farsi-audio-map.js',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/icon-maskable-512.png',

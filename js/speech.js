@@ -1,8 +1,11 @@
 // Reliable Audio & Speech Engine for Verba
-// - Text-to-Speech: Uses native Web Speech voice when available for the target language,
-//   and automatically falls back to chunked online TTS audio when the OS lacks a voice
-//   (very common for Farsi fa-IR on macOS/Windows/Android/iOS!).
+// - Bundled Native Audio Pack: Uses pre-generated native Persian neural MP3s (audio/farsi/*.mp3)
+//   so Farsi playback works on 100% of phones, tablets, and desktops without OS voice packs.
+// - Web Speech API & Online Fallback: Uses native OS voices for other languages (e.g. Spanish),
+//   with chunked online TTS fallback when no local voice is installed.
 // - Speech-to-Text: Live Web Speech Recognition with fuzzy Spanish/Farsi word alignment.
+
+import { FARSI_AUDIO_MAP } from '../data/farsi-audio-map.js';
 
 export function isSpeechRecognitionSupported() {
   return Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
@@ -44,6 +47,54 @@ export function stopSpeaking() {
   }
 }
 
+function lookupBundledAudio(text) {
+  if (!text) return null;
+  const trimmed = text.trim();
+  if (FARSI_AUDIO_MAP[trimmed]) return FARSI_AUDIO_MAP[trimmed];
+  // Also try stripping trailing punctuation for glossed words
+  const stripped = trimmed.replace(/[.,!?;:«»"“”'’()¿¡—–\-،؛؟…]/g, '');
+  if (FARSI_AUDIO_MAP[stripped]) return FARSI_AUDIO_MAP[stripped];
+  return null;
+}
+
+function playBundledUrls(urls, rate = 1.0, { onEnd, onError } = {}) {
+  if (!urls.length) {
+    if (onEnd) onEnd();
+    return false;
+  }
+  const myToken = ++audioQueueToken;
+  let idx = 0;
+
+  const playNext = () => {
+    if (myToken !== audioQueueToken) return;
+    if (idx >= urls.length) {
+      activeAudio = null;
+      if (onEnd) onEnd();
+      return;
+    }
+    const audio = new Audio(urls[idx]);
+    audio.playbackRate = Math.max(0.6, Math.min(1.5, rate));
+    activeAudio = audio;
+    audio.onended = () => {
+      idx += 1;
+      playNext();
+    };
+    audio.onerror = () => {
+      activeAudio = null;
+      if (onError) onError('bundled-audio-error');
+      if (onEnd) onEnd();
+    };
+    audio.play().catch(() => {
+      activeAudio = null;
+      if (onError) onError('autoplay-blocked');
+      if (onEnd) onEnd();
+    });
+  };
+
+  playNext();
+  return true;
+}
+
 function findMatchingVoice(langCode) {
   if (!isSpeechSynthesisSupported()) return null;
   const voices = cachedVoices.length ? cachedVoices : window.speechSynthesis.getVoices() || [];
@@ -63,7 +114,6 @@ function splitIntoAudioChunks(text, maxLen = 175) {
   if (!clean) return [];
   if (clean.length <= maxLen) return [clean];
 
-  // Split on sentence boundaries (Latin and Persian punctuation)
   const parts = clean.split(/(?<=[.!?؟،؛])\s+/);
   const chunks = [];
   let current = '';
@@ -76,7 +126,6 @@ function splitIntoAudioChunks(text, maxLen = 175) {
       if (part.length <= maxLen) {
         current = part;
       } else {
-        // Hard split long clauses by words
         const words = part.split(' ');
         let buf = '';
         for (const w of words) {
@@ -125,7 +174,6 @@ function playOnlineTts(text, langCode, rate = 1.0, onEnd = null, onError = null)
       playNext();
     };
     audio.onerror = () => {
-      // Try alternate client endpoint once if gtx fails
       if (!audio._retried) {
         audio._retried = true;
         audio.src = `https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=${tl}&q=${q}`;
@@ -153,19 +201,41 @@ function playOnlineTts(text, langCode, rate = 1.0, onEnd = null, onError = null)
 }
 
 /**
+ * Speaks a sequence of paragraphs (e.g. Full Story).
+ * If all paragraphs exist in the bundled local MP3 pack, queues those MP3s seamlessly!
+ */
+export function speakSequence(texts, langCode = 'es-ES', rate = 1.0, callbacks = {}) {
+  const list = (texts || []).map((t) => String(t).trim()).filter(Boolean);
+  if (!list.length) return false;
+  stopSpeaking();
+
+  const bundled = list.map((t) => lookupBundledAudio(t));
+  if (bundled.every(Boolean)) {
+    return playBundledUrls(bundled, rate, callbacks);
+  }
+  return speakText(list.join(' '), langCode, rate, callbacks);
+}
+
+/**
  * Speaks text reliably in the target language.
- * Prefers a real matching native voice via Web Speech API; if none is installed on the device
- * (common for Farsi fa-IR or minimal browsers), seamlessly streams chunked online TTS audio.
+ * 1. Checks bundled local native MP3 pack (e.g. all Farsi stories, words, flashcards, quizzes).
+ * 2. Falls back to matching native Web Speech API voice (e.g. Spanish es-ES/es-MX).
+ * 3. Falls back to chunked online TTS if no local voice exists.
  */
 export function speakText(text, langCode = 'es-ES', rate = 1.0, { onEnd, onError } = {}) {
   if (!text || !text.trim()) return false;
   stopSpeaking();
 
-  const matchingVoice = findMatchingVoice(langCode);
+  // Tier 1: Bundled native MP3 audio pack (works offline & on every OS/browser!)
+  const bundledUrl = lookupBundledAudio(text);
+  if (bundledUrl) {
+    return playBundledUrls([bundledUrl], rate, { onEnd, onError });
+  }
 
+  // Tier 2: Native browser voice matching target language
+  const matchingVoice = findMatchingVoice(langCode);
   if (matchingVoice && isSpeechSynthesisSupported()) {
     const myToken = ++audioQueueToken;
-    // Small timeout after cancel() works around Chrome/Safari bug that swallows immediate speak()
     setTimeout(() => {
       if (myToken !== audioQueueToken) return;
       try {
@@ -178,7 +248,6 @@ export function speakText(text, langCode = 'es-ES', rate = 1.0, { onEnd, onError
           if (onEnd) onEnd();
         };
         utter.onerror = () => {
-          // Fallback to online TTS if native synthesis fails
           playOnlineTts(text, langCode, rate, onEnd, onError);
         };
         window.speechSynthesis.speak(utter);
@@ -189,7 +258,7 @@ export function speakText(text, langCode = 'es-ES', rate = 1.0, { onEnd, onError
     return true;
   }
 
-  // No matching local OS voice (e.g., Farsi on most systems) -> use online TTS audio directly
+  // Tier 3: Online TTS fallback
   return playOnlineTts(text, langCode, rate, onEnd, onError);
 }
 
