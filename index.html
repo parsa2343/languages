@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Safar &amp; Viaje — Evidence-Based Spanish &amp; Farsi Studio</title>
+  <meta name="description" content="An evidence-based language learning studio for Spanish and Farsi, combining extensive glossed reading, voice-to-text pronunciation feedback, spaced repetition, and vocal fluency training." />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23C85A32'/%3E%3Ctext x='32' y='44' font-size='30' text-anchor='middle' fill='white' font-family='Georgia,serif'%3ES%3C/text%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Vazirmatn:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body data-lang="spanish">
+  <header class="topbar" id="app-header">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">سفر</span>
+        <div class="brand-text">
+          <span class="brand-name">Safar &amp; Viaje</span>
+          <span class="brand-sub">Language Studio</span>
+        </div>
+      </div>
+
+      <div class="lang-switcher" role="tablist" aria-label="Target language">
+        <button id="switch-spanish" class="lang-btn is-active" role="tab" aria-selected="true" data-lang="spanish">
+          <span class="lang-code">ES</span>
+          <span class="lang-label">Español</span>
+          <span class="lang-level">A1–A2 · FR Bridge</span>
+        </button>
+        <button id="switch-farsi" class="lang-btn" role="tab" aria-selected="false" data-lang="farsi">
+          <span class="lang-code farsi-inline">فا</span>
+          <span class="lang-label">Farsi</span>
+          <span class="lang-level">Heritage · Reading &amp; Vocab</span>
+        </button>
+      </div>
+
+      <div class="header-stats" aria-label="Daily progress summary">
+        <div class="stat-chip" title="Current daily streak">
+          <span class="stat-label">Streak</span>
+          <strong id="header-streak">1d</strong>
+        </div>
+        <div class="stat-chip" title="Total experience points">
+          <span class="stat-label">XP</span>
+          <strong id="header-xp">0</strong>
+        </div>
+      </div>
+    </div>
+
+    <nav class="primary-nav" aria-label="Learning modules">
+      <div class="nav-inner">
+        <button id="nav-home" class="nav-tab is-active" data-view="home">Progress &amp; Plan</button>
+        <button id="nav-read" class="nav-tab" data-view="read">Read &amp; Speak</button>
+        <button id="nav-vocal" class="nav-tab" data-view="vocal">Vocal Lab</button>
+        <button id="nav-srs" class="nav-tab" data-view="srs">
+          Flashcards <span id="nav-srs-due" class="due-count" hidden>0</span>
+        </button>
+        <button id="nav-quiz" class="nav-tab" data-view="quiz">Random Quiz</button>
+      </div>
+    </nav>
+  </header>
+
+  <main class="app-main" id="app-main" tabindex="-1">
+    <!-- Dynamic view content rendered by js/app.js -->
+  </main>
+
+  <!-- Word Gloss Popover -->
+  <aside id="gloss-drawer" class="gloss-drawer" hidden aria-live="polite">
+    <div class="gloss-header">
+      <div>
+        <div id="gloss-word" class="gloss-word"></div>
+        <div id="gloss-pron" class="gloss-pron"></div>
+      </div>
+      <button id="gloss-close" class="icon-btn" aria-label="Close definition">&times;</button>
+    </div>
+    <p id="gloss-meaning" class="gloss-meaning"></p>
+    <div id="gloss-bridge" class="gloss-bridge" hidden></div>
+    <div id="gloss-example" class="gloss-example" hidden></div>
+    <div class="gloss-actions">
+      <button id="gloss-speak" class="btn btn-secondary btn-sm">Listen</button>
+      <button id="gloss-save" class="btn btn-primary btn-sm">Add to Flashcards</button>
+    </div>
+  </aside>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <footer class="app-footer">
+    <div class="footer-inner">
+      <p>Built on Second Language Acquisition research: Nation's Four Strands, Glossed Extensive Reading, HVPT, Shadowing, 4/3/2 Fluency &amp; Spaced Retrieval.</p>
+      <div class="footer-actions">
+        <button id="btn-export-progress" class="text-btn">Export Progress</button>
+        <button id="btn-reset-progress" class="text-btn text-btn-danger">Reset Progress</button>
+      </div>
+    </div>
+  </footer>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
