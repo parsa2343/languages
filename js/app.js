@@ -3,6 +3,7 @@ import {
   loadProgress,
   saveProgress,
   ensureLangState,
+  getLevelInfo,
   awardXP,
   reviewSrsCard,
   getDueCards,
@@ -119,6 +120,31 @@ function shuffle(arr) {
   return copy;
 }
 
+const LEVEL_RING_CIRCUMFERENCE = 2 * Math.PI * 17; // 106.814
+
+function getPassageDifficultyMult(passage) {
+  const lvl = (passage?.level || '').toLowerCase();
+  if (lvl.includes('news') || lvl.includes('essay')) return 1.35;
+  if (lvl.includes('heritage') || lvl.includes('a2')) return 1.2;
+  return 1.0;
+}
+
+function notifyXp(xpResult, prefix = '') {
+  updateChrome();
+  if (!xpResult) return;
+  if (xpResult.leveledUp) {
+    const ring = document.getElementById('header-level-ring');
+    if (ring) {
+      ring.classList.remove('is-leveling-up');
+      void ring.offsetWidth;
+      ring.classList.add('is-leveling-up');
+    }
+    showToast(`Level Up! Reached Level ${xpResult.newLevel} (+${xpResult.gained} XP)`);
+  } else if (prefix) {
+    showToast(`${prefix} (+${xpResult.gained} XP)`);
+  }
+}
+
 function updateChrome() {
   const lang = progress.activeLang;
   document.body.dataset.lang = lang;
@@ -133,8 +159,25 @@ function updateChrome() {
     tab.classList.toggle('is-active', tab.dataset.view === ui.view);
   });
 
-  document.getElementById('header-streak').textContent = `${progress.streak}d`;
-  document.getElementById('header-xp').textContent = `${progress.xp}`;
+  const streakEl = document.getElementById('header-streak');
+  if (streakEl) streakEl.textContent = String(progress.streak || 1);
+  const streakPill = document.getElementById('header-streak-pill');
+  if (streakPill) {
+    streakPill.title = `${progress.streak || 1}-day practice streak`;
+  }
+
+  const info = getLevelInfo(progress.xp || 0);
+  const lvlNum = document.getElementById('header-level-num');
+  if (lvlNum) lvlNum.textContent = String(info.level);
+  const lvlArc = document.getElementById('header-level-arc');
+  if (lvlArc) {
+    const offset = LEVEL_RING_CIRCUMFERENCE * (1 - info.progress);
+    lvlArc.style.strokeDashoffset = offset.toFixed(2);
+  }
+  const lvlRing = document.getElementById('header-level-ring');
+  if (lvlRing) {
+    lvlRing.title = `Level ${info.level} · ${info.currentXp} / ${info.neededXp} XP to Level ${info.level + 1}`;
+  }
 
   const due = getDueCards(progress, lang, activeData().flashcards).length;
   const dueBadge = document.getElementById('nav-srs-due');
@@ -217,6 +260,8 @@ function renderHome(container) {
 
   // Find the lowest strand to recommend next
   const lowestStrand = [...strandDefs].sort((a, b) => (strands[a.key] || 0) - (strands[b.key] || 0))[0];
+  const levelInfo = getLevelInfo(progress.xp || 0);
+  const levelPct = Math.round(levelInfo.progress * 100);
 
   container.innerHTML = `
     <div class="stack-lg">
@@ -229,6 +274,20 @@ function renderHome(container) {
           Recommended: ${escapeHtml(lowestStrand.name)}
         </button>
       </header>
+
+      <section class="surface" aria-label="Level progress">
+        <div class="row-between">
+          <div>
+            <span class="badge badge-accent">Level ${levelInfo.level}</span>
+            <strong style="margin-left:0.5rem;font-size:1rem">${levelInfo.currentXp} / ${levelInfo.neededXp} XP</strong>
+            <span style="color:var(--ink-muted);font-size:0.86rem;margin-left:0.35rem">to Level ${levelInfo.level + 1}</span>
+          </div>
+          <span style="font-size:0.82rem;color:var(--ink-muted)">Total earned: <strong>${levelInfo.totalXp} XP</strong></span>
+        </div>
+        <div class="progress-track" style="margin-top:0.65rem;height:9px">
+          <div class="progress-fill" style="width:${levelPct}%"></div>
+        </div>
+      </section>
 
       <section class="grid-4" aria-label="Key learning metrics">
         <div class="metric-card">
@@ -579,20 +638,25 @@ function renderReader(container) {
     render();
   });
 
+  const diffMult = getPassageDifficultyMult(passage);
+  const paraWordCount = selectedPara.text.trim().split(/\s+/).filter(Boolean).length;
+
   document.getElementById('listen-full')?.addEventListener('click', () => {
     const full = passage.paragraphs.map((p) => p.text).join(' ');
+    const fullWords = full.trim().split(/\s+/).filter(Boolean).length;
     speakText(full, data.speechLang, ui.speechRate);
-    awardXP(progress, 8, lang, 'input', 1.5);
-    updateChrome();
-    showToast(`Playing full story at ${ui.speechRate}x speed`);
+    const res = awardXP(progress, Math.round((8 + fullWords * 0.12) * diffMult), lang, 'input', Math.max(1.5, passage.minutes * 0.4));
+    notifyXp(res, `Playing full story at ${ui.speechRate}x`);
   });
 
   container.querySelectorAll('[data-listen-para]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const idx = Number(btn.dataset.listenPara);
-      speakText(passage.paragraphs[idx].text, data.speechLang, ui.speechRate);
-      awardXP(progress, 4, lang, 'input', 0.5);
-      updateChrome();
+      const pText = passage.paragraphs[idx].text;
+      const wCount = pText.trim().split(/\s+/).filter(Boolean).length;
+      speakText(pText, data.speechLang, ui.speechRate);
+      const res = awardXP(progress, Math.max(4, Math.round(wCount * 0.22 * diffMult)), lang, 'input', 0.5);
+      notifyXp(res);
     });
   });
 
@@ -634,13 +698,14 @@ function renderReader(container) {
       stopActiveMedia();
       if (ui.liveTranscript.trim()) {
         ui.lastEval = evaluateSpeech(selectedPara.text, ui.liveTranscript, lang, elapsed);
-        logReadingAttempt(progress, lang, {
+        const xpRes = logReadingAttempt(progress, lang, {
           passageId: passage.id,
           accuracy: ui.lastEval.accuracy,
-          wpm: ui.lastEval.wpm
+          wpm: ui.lastEval.wpm,
+          wordCount: paraWordCount,
+          difficultyMult: diffMult
         });
-        updateChrome();
-        showToast(`Scored ${ui.lastEval.accuracy}% accuracy!`);
+        notifyXp(xpRes, `Scored ${ui.lastEval.accuracy}% accuracy!`);
       }
       render();
       return;
@@ -676,12 +741,14 @@ function renderReader(container) {
           ui.recognizer = null;
           if (ui.liveTranscript.trim()) {
             ui.lastEval = evaluateSpeech(selectedPara.text, ui.liveTranscript, lang, elapsed);
-            logReadingAttempt(progress, lang, {
+            const xpRes = logReadingAttempt(progress, lang, {
               passageId: passage.id,
               accuracy: ui.lastEval.accuracy,
-              wpm: ui.lastEval.wpm
+              wpm: ui.lastEval.wpm,
+              wordCount: paraWordCount,
+              difficultyMult: diffMult
             });
-            updateChrome();
+            notifyXp(xpRes, `Scored ${ui.lastEval.accuracy}% accuracy!`);
           }
           render();
         }
@@ -694,12 +761,14 @@ function renderReader(container) {
     if (!val) return;
     ui.liveTranscript = val;
     ui.lastEval = evaluateSpeech(selectedPara.text, val, lang, 15);
-    logReadingAttempt(progress, lang, {
+    const xpRes = logReadingAttempt(progress, lang, {
       passageId: passage.id,
       accuracy: ui.lastEval.accuracy,
-      wpm: 0
+      wpm: 0,
+      wordCount: paraWordCount,
+      difficultyMult: diffMult
     });
-    updateChrome();
+    notifyXp(xpRes, `Scored ${ui.lastEval.accuracy}% accuracy!`);
     render();
   });
 
@@ -825,8 +894,8 @@ function renderHvpt(stage, data, lang) {
     btn.addEventListener('click', () => {
       ui.hvptAnswered = btn.dataset.hvptPick;
       const correct = ui.hvptAnswered === ui.hvptTargetSide;
-      awardXP(progress, correct ? 10 : 4, lang, 'language', 0.5);
-      updateChrome();
+      const xpRes = awardXP(progress, correct ? 14 : 4, lang, 'language', 0.5);
+      notifyXp(xpRes, correct ? 'Ear training nailed!' : 'Good practice');
       render();
     });
   });
@@ -839,12 +908,13 @@ function renderShadowing(stage, data, lang) {
   if (ui.shadowIdx >= clips.length) ui.shadowIdx = 0;
   const clip = clips[ui.shadowIdx];
   const sttSupported = isSpeechRecognitionSupported();
+  const clipWords = clip.text.trim().split(/\s+/).filter(Boolean).length;
 
   stage.innerHTML = `
     <div class="surface stack-md" style="max-width:760px;margin:0 auto">
       <div class="row-between">
         <span class="badge badge-accent">Suprasegmental Shadowing</span>
-        <span style="font-size:0.82rem;color:var(--ink-muted)">Clip ${ui.shadowIdx + 1} of ${clips.length}</span>
+        <span style="font-size:0.82rem;color:var(--ink-muted)">Clip ${ui.shadowIdx + 1} of ${clips.length} · ${clipWords} words</span>
       </div>
       <h2>${escapeHtml(clip.title)}</h2>
       <div class="surface-subtle stack-md">
@@ -884,14 +954,22 @@ function renderShadowing(stage, data, lang) {
     render();
   });
 
+  const scoreShadowing = (elapsed) => {
+    ui.shadowEval = evaluateSpeech(clip.text, ui.liveTranscript, lang, elapsed);
+    const lenMult = Math.max(0.85, Math.min(1.6, clipWords / 12));
+    const accMult = 0.4 + (ui.shadowEval.accuracy / 100) * 0.9;
+    const bonus = ui.shadowEval.accuracy >= 85 ? 6 : 0;
+    const xp = Math.round(18 * lenMult * accMult) + bonus;
+    const xpRes = awardXP(progress, xp, lang, 'fluency', 1.5);
+    notifyXp(xpRes, `Shadowing ${ui.shadowEval.accuracy}% match`);
+  };
+
   document.getElementById('sh-mic')?.addEventListener('click', () => {
     if (ui.isRecording) {
       const elapsed = (Date.now() - ui.recordStartedAt) / 1000;
       stopActiveMedia();
       if (ui.liveTranscript.trim()) {
-        ui.shadowEval = evaluateSpeech(clip.text, ui.liveTranscript, lang, elapsed);
-        awardXP(progress, 15, lang, 'fluency', 1.5);
-        updateChrome();
+        scoreShadowing(elapsed);
       }
       render();
       return;
@@ -918,9 +996,7 @@ function renderShadowing(stage, data, lang) {
           ui.isRecording = false;
           ui.recognizer = null;
           if (ui.liveTranscript.trim()) {
-            ui.shadowEval = evaluateSpeech(clip.text, ui.liveTranscript, lang, elapsed);
-            awardXP(progress, 15, lang, 'fluency', 1.5);
-            updateChrome();
+            scoreShadowing(elapsed);
           }
           render();
         }
@@ -998,11 +1074,11 @@ function renderFluency432(stage, data, lang) {
               : ''
           }
         </div>
-        <div id="fluency-transcript" class="transcript-box ${data.dir === 'rtl' ? 'farsi-text' : ''}">
+        <div id="fluency-transcript" class="transcript-box ${data.dir === 'rtl' && ui.fluencyTranscript ? 'farsi-text' : ''}">
           ${
             ui.fluencyTranscript
               ? escapeHtml(ui.fluencyTranscript)
-              : '<span style="color:var(--ink-muted)">Speak freely for the full round. Repeating the same story under a tighter timer proceduralizes fluency!</span>'
+              : '<span dir="ltr" style="color:var(--ink-muted)">Speak freely for the full round. Longer rounds and captured speech earn higher XP!</span>'
           }
         </div>
       </div>
@@ -1033,6 +1109,7 @@ function renderFluency432(stage, data, lang) {
       render();
       return;
     }
+    const roundSec = getFluencyDurations()[ui.fluencyRound];
     ui.fluencyTimerId = setInterval(() => {
       ui.fluencyRemaining -= 1;
       const clock = document.getElementById('fluency-clock');
@@ -1040,10 +1117,13 @@ function renderFluency432(stage, data, lang) {
       if (ui.fluencyRemaining <= 0) {
         clearInterval(ui.fluencyTimerId);
         ui.fluencyTimerId = null;
-        awardXP(progress, 18, lang, 'output', 1.5);
-        awardXP(progress, 6, lang, 'fluency', 1);
-        updateChrome();
-        showToast(`Round ${ui.fluencyRound + 1} complete! +24 XP`);
+        // Scale XP by speaking duration (classic 4m = 44 XP, 3m = 36 XP, 2m = 28 XP; sprint 60s = 18 XP, 45s = 15 XP, 30s = 12 XP)
+        const baseXp = Math.round(10 + roundSec * 0.14);
+        const transcriptBonus = ui.fluencyTranscript.trim().split(/\s+/).filter(Boolean).length >= 10 ? 10 : 0;
+        const minsLogged = Math.max(0.5, Math.round((roundSec / 60) * 10) / 10);
+        const xpRes = awardXP(progress, baseXp + transcriptBonus, lang, 'output', minsLogged);
+        awardXP(progress, 4, lang, 'fluency', Math.max(0.5, minsLogged * 0.5));
+        notifyXp(xpRes, `Round ${ui.fluencyRound + 1} complete!`);
         render();
       }
     }, 1000);
@@ -1199,10 +1279,12 @@ function renderSrs(container) {
   container.querySelectorAll('[data-rate]').forEach((btn) => {
     btn.addEventListener('click', () => {
       stopActiveMedia();
-      reviewSrsCard(progress, lang, card.id, Number(btn.dataset.rate));
+      const termWords = card.term.trim().split(/\s+/).filter(Boolean).length;
+      const diffMult = (termWords >= 2 ? 1.2 : 1.0) * (card.id.includes('custom') ? 1.15 : 1.0);
+      const { xpResult } = reviewSrsCard(progress, lang, card.id, Number(btn.dataset.rate), diffMult);
       ui.srsRevealed = false;
       ui.srsVoiceFeedback = null;
-      updateChrome();
+      notifyXp(xpResult);
       render();
     });
   });
@@ -1221,9 +1303,9 @@ function renderSrs(container) {
         const res = evaluateSpeech(card.term, spoken, lang, 2);
         if (res.accuracy >= 70) {
           stopActiveMedia();
-          ui.srsVoiceFeedback = { ok: true, msg: `Great pronunciation! Heard "${spoken}" (${res.accuracy}% match).` };
-          awardXP(progress, 6, lang, 'fluency', 0.3);
-          updateChrome();
+          const xpRes = awardXP(progress, 8, lang, 'fluency', 0.3);
+          ui.srsVoiceFeedback = { ok: true, msg: `Great pronunciation! Heard "${spoken}" (${res.accuracy}% match, +${xpRes.gained} XP).` };
+          notifyXp(xpRes);
           render();
         }
       },
@@ -1247,17 +1329,39 @@ function renderSrs(container) {
 
 // ---------- View 5: Random Mixed-Format Quiz ----------
 
+const QUIZ_TYPE_BASE_XP = {
+  cloze: 10,
+  bridge: 12,
+  audio: 14,
+  speak: 18
+};
+
 function startNewQuiz() {
   const data = activeData();
   ui.quizItems = shuffle(data.quizBank).slice(0, 6);
   ui.quizIndex = 0;
   ui.quizScore = 0;
   ui.quizCombo = 0;
+  ui.quizMaxCombo = 0;
+  ui.quizEarnedXp = 0;
+  ui.quizFinalXp = 0;
   ui.quizShowHint = false;
   ui.quizAnswered = false;
   ui.quizSelected = null;
   ui.quizFinished = false;
   ui.quizSpeakEval = null;
+}
+
+function recordQuizQuestionXp(q, isCorrect, speakAcc = 100) {
+  const base = QUIZ_TYPE_BASE_XP[q.type] || 10;
+  if (!isCorrect) {
+    ui.quizEarnedXp += 2; // small effort XP
+    return;
+  }
+  const noHintBonus = ui.quizShowHint ? 0 : 3;
+  const comboBonus = Math.min(8, Math.max(0, (ui.quizCombo - 1) * 2));
+  const accMult = q.type === 'speak' ? Math.max(0.7, speakAcc / 100) : 1;
+  ui.quizEarnedXp += Math.round(base * accMult) + noHintBonus + comboBonus;
 }
 
 function renderQuiz(container) {
@@ -1267,16 +1371,23 @@ function renderQuiz(container) {
 
   if (ui.quizFinished) {
     const pct = Math.round((ui.quizScore / ui.quizItems.length) * 100);
+    const levelInfo = getLevelInfo(progress.xp || 0);
     container.innerHTML = `
       <div class="quiz-shell stack-lg">
         <div class="flashcard">
-          <span class="badge badge-accent">Quiz Complete</span>
+          <span class="badge badge-accent">Quiz Complete · +${ui.quizFinalXp} XP Earned</span>
           <h1 style="font-family:var(--font-display);margin:0">${ui.quizScore} / ${ui.quizItems.length} (${pct}%)</h1>
+          <div class="row-wrap">
+            <span class="badge">Best Combo: ${ui.quizMaxCombo}</span>
+            <span class="badge">Level ${levelInfo.level} · ${levelInfo.currentXp}/${levelInfo.neededXp} XP</span>
+          </div>
           <p style="color:var(--ink-secondary);max-width:44ch">
             ${
-              pct >= 80
-                ? 'Sharp retrieval! Your reading, listening, and recall are clicking together.'
-                : 'Every retrieval attempt strengthens memory — spin up another randomized mix whenever you are ready.'
+              pct === 100
+                ? 'Flawless run! Perfect-score bonus awarded.'
+                : pct >= 80
+                  ? 'Sharp retrieval! High-accuracy bonus awarded.'
+                  : 'Every retrieval attempt strengthens memory — spin up another randomized mix whenever you are ready.'
             }
           </p>
           <div class="row-wrap">
@@ -1437,6 +1548,8 @@ function renderQuiz(container) {
     ui.quizAnswered = true;
     ui.quizScore += 1;
     ui.quizCombo += 1;
+    ui.quizMaxCombo = Math.max(ui.quizMaxCombo, ui.quizCombo);
+    recordQuizQuestionXp(q, true, 85);
     render();
   });
 
@@ -1450,8 +1563,11 @@ function renderQuiz(container) {
         if (res.accuracy >= 65) {
           ui.quizScore += 1;
           ui.quizCombo += 1;
+          ui.quizMaxCombo = Math.max(ui.quizMaxCombo, ui.quizCombo);
+          recordQuizQuestionXp(q, true, res.accuracy);
         } else {
           ui.quizCombo = 0;
+          recordQuizQuestionXp(q, false, res.accuracy);
         }
       }
       render();
@@ -1475,8 +1591,11 @@ function renderQuiz(container) {
             if (res.accuracy >= 65) {
               ui.quizScore += 1;
               ui.quizCombo += 1;
+              ui.quizMaxCombo = Math.max(ui.quizMaxCombo, ui.quizCombo);
+              recordQuizQuestionXp(q, true, res.accuracy);
             } else {
               ui.quizCombo = 0;
+              recordQuizQuestionXp(q, false, res.accuracy);
             }
           }
           render();
@@ -1492,8 +1611,11 @@ function renderQuiz(container) {
       if (ui.quizSelected === q.answer) {
         ui.quizScore += 1;
         ui.quizCombo += 1;
+        ui.quizMaxCombo = Math.max(ui.quizMaxCombo, ui.quizCombo);
+        recordQuizQuestionXp(q, true);
       } else {
         ui.quizCombo = 0;
+        recordQuizQuestionXp(q, false);
       }
       render();
     });
@@ -1503,8 +1625,16 @@ function renderQuiz(container) {
     stopActiveMedia();
     if (ui.quizIndex + 1 >= ui.quizItems.length) {
       ui.quizFinished = true;
-      logQuizResult(progress, lang, { score: ui.quizScore, total: ui.quizItems.length });
-      updateChrome();
+      const pct = Math.round((ui.quizScore / ui.quizItems.length) * 100);
+      const scoreBonus = pct === 100 ? 25 : pct >= 80 ? 15 : pct >= 60 ? 6 : 0;
+      const totalEarned = ui.quizEarnedXp + scoreBonus;
+      ui.quizFinalXp = totalEarned;
+      const xpRes = logQuizResult(progress, lang, {
+        score: ui.quizScore,
+        total: ui.quizItems.length,
+        earnedXp: totalEarned
+      });
+      notifyXp(xpRes, `Quiz complete! ${ui.quizScore}/${ui.quizItems.length}`);
     } else {
       ui.quizIndex += 1;
       ui.quizAnswered = false;
@@ -1624,10 +1754,16 @@ function init() {
     }
   });
 
+  document.getElementById('header-level-ring')?.addEventListener('click', () => {
+    const info = getLevelInfo(progress.xp || 0);
+    showToast(`Level ${info.level} · ${info.currentXp} / ${info.neededXp} XP to Level ${info.level + 1}`);
+    if (ui.view !== 'home') navigate('home');
+  });
+
   render();
 }
 
-// ---------- PWA Service Worker & Install Prompt ----------
+// ---------- PWA Service Worker ----------
 
 function setupPwa() {
   if ('serviceWorker' in navigator) {
@@ -1637,31 +1773,6 @@ function setupPwa() {
       });
     });
   }
-
-  let deferredPrompt = null;
-  const installBtn = document.getElementById('btn-install-app');
-
-  window.addEventListener('beforeinstallprompt', (e) => {
-    e.preventDefault();
-    deferredPrompt = e;
-    if (installBtn) installBtn.hidden = false;
-  });
-
-  installBtn?.addEventListener('click', async () => {
-    if (!deferredPrompt) return;
-    deferredPrompt.prompt();
-    const { outcome } = await deferredPrompt.userChoice;
-    deferredPrompt = null;
-    installBtn.hidden = true;
-    if (outcome === 'accepted') {
-      showToast('Verba installed! You can now launch it like a native app.');
-    }
-  });
-
-  window.addEventListener('appinstalled', () => {
-    if (installBtn) installBtn.hidden = true;
-    deferredPrompt = null;
-  });
 }
 
 init();

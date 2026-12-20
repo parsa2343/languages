@@ -100,16 +100,55 @@ export function saveProgress(state) {
   }
 }
 
+// Progressive Level Curve: each level requires more XP than the previous
+// L1->2: 100 XP, L2->3: 165 XP, L3->4: 260 XP, L4->5: 385 XP, L5->6: 540 XP...
+export function xpRequiredForLevel(level) {
+  const n = Math.max(1, level) - 1;
+  return 100 + n * 50 + Math.floor(n * n * 15);
+}
+
+export function getLevelInfo(totalXp = 0) {
+  let level = 1;
+  let remaining = Math.max(0, Math.floor(totalXp));
+  let needed = xpRequiredForLevel(level);
+
+  while (remaining >= needed) {
+    remaining -= needed;
+    level += 1;
+    needed = xpRequiredForLevel(level);
+  }
+
+  return {
+    level,
+    currentXp: remaining,
+    neededXp: needed,
+    totalXp: Math.max(0, Math.floor(totalXp)),
+    progress: Math.min(1, remaining / Math.max(1, needed))
+  };
+}
+
 export function awardXP(state, amount, lang, strand, minutes = 1) {
-  state.xp = (state.xp || 0) + amount;
+  const gained = Math.max(1, Math.round(amount));
+  const before = getLevelInfo(state.xp || 0);
+  state.xp = (state.xp || 0) + gained;
+  const after = getLevelInfo(state.xp);
+
   if (lang && strand) {
     const ls = ensureLangState(state, lang);
     ls.strands[strand] = Math.round(((ls.strands[strand] || 0) + minutes) * 10) / 10;
   }
   saveProgress(state);
+
+  return {
+    gained,
+    leveledUp: after.level > before.level,
+    oldLevel: before.level,
+    newLevel: after.level,
+    levelInfo: after
+  };
 }
 
-export function reviewSrsCard(state, lang, cardId, quality) {
+export function reviewSrsCard(state, lang, cardId, quality, difficultyMult = 1) {
   const ls = ensureLangState(state, lang);
   const srsMap = ls.srs;
   const prev = srsMap[cardId] || { interval: 0, ease: 2.5, reps: 0, dueAt: 0 };
@@ -142,8 +181,9 @@ export function reviewSrsCard(state, lang, cardId, quality) {
     dueAt: now + interval * DAY
   };
 
-  awardXP(state, quality === 1 ? 4 : 10, lang, 'language', 0.5);
-  return srsMap[cardId];
+  const baseXp = quality === 1 ? 4 : quality === 2 ? 10 : quality === 3 ? 14 : 16;
+  const xpResult = awardXP(state, Math.round(baseXp * difficultyMult), lang, 'language', 0.5);
+  return { record: srsMap[cardId], xpResult };
 }
 
 export function getDueCards(state, lang, builtInCards) {
@@ -175,7 +215,7 @@ export function addCustomCard(state, lang, card) {
   return true;
 }
 
-export function logReadingAttempt(state, lang, { passageId, accuracy, wpm }) {
+export function logReadingAttempt(state, lang, { passageId, accuracy, wpm, wordCount = 20, difficultyMult = 1 }) {
   const ls = ensureLangState(state, lang);
   ls.readingHistory.unshift({
     passageId,
@@ -187,11 +227,19 @@ export function logReadingAttempt(state, lang, { passageId, accuracy, wpm }) {
   if (accuracy >= 70 && !ls.completedPassages.includes(passageId)) {
     ls.completedPassages.push(passageId);
   }
-  awardXP(state, Math.max(12, Math.round(accuracy * 0.3)), lang, 'fluency', 2);
-  awardXP(state, 5, lang, 'input', 2);
+  // Dynamic XP: scales by passage length (wordCount), difficulty, accuracy %, and speed bonus
+  const lengthFactor = Math.max(0.7, Math.min(2.2, wordCount / 22));
+  const accuracyFactor = 0.35 + (accuracy / 100) * 0.95;
+  const excellenceBonus = accuracy >= 90 ? 10 : accuracy >= 80 ? 5 : 0;
+  const fluencyBonus = wpm >= 70 ? 6 : wpm >= 45 ? 3 : 0;
+  const totalReadingXp = Math.round(22 * lengthFactor * difficultyMult * accuracyFactor) + excellenceBonus + fluencyBonus;
+
+  const xpResult = awardXP(state, totalReadingXp, lang, 'fluency', Math.max(1, Math.round(wordCount / 18)));
+  awardXP(state, Math.max(4, Math.round(wordCount * 0.15)), lang, 'input', 1);
+  return xpResult;
 }
 
-export function logQuizResult(state, lang, { score, total }) {
+export function logQuizResult(state, lang, { score, total, earnedXp }) {
   const ls = ensureLangState(state, lang);
   ls.quizHistory.unshift({
     score,
@@ -199,7 +247,8 @@ export function logQuizResult(state, lang, { score, total }) {
     timestamp: Date.now()
   });
   ls.quizHistory = ls.quizHistory.slice(0, 20);
-  awardXP(state, score * 12 + 10, lang, 'language', 3);
+  const xpAmount = typeof earnedXp === 'number' ? earnedXp : score * 14 + 10;
+  return awardXP(state, xpAmount, lang, 'language', 3);
 }
 
 export function resetProgress() {
